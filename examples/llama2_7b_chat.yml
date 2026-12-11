@@ -6,7 +6,6 @@ attention_config:
   num_heads: 32
   norm:
     type: RMSNorm
-    bias: false
   layers:
     - type: GroupedQueryAttention
       kv_heads: 32
@@ -16,9 +15,7 @@ ffn_config:
   activation_fn: SiLU
   norm:
     type: RMSNorm
-    bias: false
 norm:
   type: RMSNorm
-  bias: false
 vocab_size: 32000
 num_layers: 32

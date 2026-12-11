@@ -17,8 +17,16 @@ def test_normalizer_config_resolves_type_and_inline_options():
     assert config.kwargs == {
         "eps": 1e-5,
         "custom_option": "preserved",
-        "bias": False,
     }
+
+
+def test_normalizer_config_does_not_inject_bias_for_non_layer_norm():
+    config = NormalizerConfig(normalizer_type=nn.RMSNorm)
+
+    normalizer = config.build(8)
+
+    assert isinstance(normalizer, nn.RMSNorm)
+    assert config.kwargs == {}
 
 
 def test_normalizer_config_builds_torch_normalizer():
@@ -38,13 +46,13 @@ def test_normalizer_config_builds_torch_normalizer():
     assert not normalizer.elementwise_affine
 
 
-def test_normalizer_config_defaults_to_biasless_layer_norm():
+def test_normalizer_config_defaults_to_layer_norm():
     config = NormalizerConfig.build_config()
 
     normalizer = config.build(8)
 
     assert isinstance(normalizer, nn.LayerNorm)
-    assert normalizer.bias is None
+    assert config.kwargs == {}
 
 
 def test_normalizer_config_requires_mapping():

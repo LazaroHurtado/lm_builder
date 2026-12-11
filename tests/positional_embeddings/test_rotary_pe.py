@@ -57,11 +57,9 @@ def test_inverse_frequencies_remain_materialized_during_meta_construction():
     assert rope.inv_freq.device.type == "cpu"
 
 
-def test_odd_embedding_dim_adjustment():
-    rope = RotaryPE(63, SEQ_LEN, BASE)
-
-    assert rope.embedding_dim == 64
-    assert rope.inv_freq.shape == (32,)
+def test_odd_embedding_dim_is_rejected():
+    with pytest.raises(ValueError, match="must be even"):
+        RotaryPE(63, SEQ_LEN, BASE)
 
 
 def test_prepare_matches_query_device_dtype_and_shape(rope: RotaryPE):
@@ -195,3 +193,21 @@ def test_rope_preserves_half_precision_with_position_ids():
 
     assert output.dtype == torch.float16
     assert torch.isfinite(output).all()
+
+
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(),
+    reason="MPS is unavailable.",
+)
+def test_mps_autocast_keeps_rotary_frequencies_in_float32(rope: RotaryPE):
+    x = torch.randn(1, 2, HEAD_DIM, device="mps", dtype=torch.float32)
+    position_ids = torch.tensor([[4096, 65536]], device="mps")
+
+    with torch.autocast("mps", dtype=torch.float16):
+        cos, sin = rope.prepare(x, position_ids)
+
+    expected_cos, expected_sin = rope.prepare(x.cpu(), position_ids.cpu())
+    assert torch.isfinite(cos).all()
+    assert torch.isfinite(sin).all()
+    torch.testing.assert_close(cos.cpu(), expected_cos, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(sin.cpu(), expected_sin, atol=1e-5, rtol=1e-5)

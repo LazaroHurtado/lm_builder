@@ -147,9 +147,7 @@ def test_build_configs_merges_and_clones_qk_norm_config():
     )
 
     assert all(config.qk_norm.normalizer_type is RMSNorm for config in configs)
-    assert all(
-        config.qk_norm.kwargs == {"eps": 1e-6, "bias": False} for config in configs
-    )
+    assert all(config.qk_norm.kwargs == {"eps": 1e-6} for config in configs)
     assert len({id(config.qk_norm) for config in configs}) == 2
     assert len({id(config.qk_norm.kwargs) for config in configs}) == 2
 

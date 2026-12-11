@@ -13,7 +13,7 @@ class RotaryPE:
         **_kwargs,
     ):
         if embedding_dim % 2 != 0:
-            embedding_dim += 1
+            raise ValueError("Embedding dimension must be even for RotaryPE.")
 
         self.embedding_dim = embedding_dim
         self.context_len = context_len
@@ -45,8 +45,7 @@ class RotaryPE:
             dtype=torch.float32,
         )
 
-        device_type = x.device.type if x.device.type != "mps" else "cpu"
-        with torch.autocast(device_type=device_type, enabled=False):
+        with torch.autocast(device_type=x.device.type, enabled=False):
             freqs = (
                 inv_freq_expanded.float() @ position_ids_expanded.float()
             ).transpose(1, 2)

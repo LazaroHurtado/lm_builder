@@ -16,8 +16,7 @@ class AbsolutePE(nn.Module):
         self.base = base
 
         power = (
-            2
-            * torch.arange(
+            torch.arange(
                 0,
                 self.embedding_dim,
                 step=2,

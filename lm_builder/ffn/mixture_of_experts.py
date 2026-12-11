@@ -223,7 +223,7 @@ class MixtureOfExperts(nn.Module):
             expert_indices.reshape(-1),
             assignment_weights,
         )
-        tokens_per_expert = tokens_per_expert / valid_token_count
+        tokens_per_expert = tokens_per_expert / (valid_token_count * self.top_k)
 
         # This is the main logic that measures how balanced our expert routing gate is.
         # We can see that this loss is minimized only when the router probabilities are uniform across all experts.

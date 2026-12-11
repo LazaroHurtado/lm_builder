@@ -11,7 +11,7 @@ from ..utils import module_has_attr
 @dataclass
 class NormalizerConfig:
     normalizer_type: Type[nn.Module] = nn.LayerNorm
-    kwargs: Dict[str, object] = field(default_factory=lambda: {"bias": False})
+    kwargs: Dict[str, object] = field(default_factory=dict)
 
     def build(self, dimension: int) -> nn.Module:
         return self.normalizer_type(dimension, **self.kwargs)
@@ -41,7 +41,6 @@ class NormalizerConfig:
             fallback_module=nn,
         )
         normalizer_type = config.pop("type", nn.LayerNorm)
-        config.setdefault("bias", False)
 
         return NormalizerConfig(
             normalizer_type=normalizer_type,
