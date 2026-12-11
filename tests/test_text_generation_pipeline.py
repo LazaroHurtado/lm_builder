@@ -159,27 +159,55 @@ def test_generation_matches_full_context_recomputation(position_type, compile_mo
     )
 
 
-def test_top_p_sampling_keeps_the_token_that_crosses_the_threshold(monkeypatch):
-    sampled_probabilities = None
+def test_top_p_sampling_keeps_the_token_that_crosses_the_threshold():
+    torch.manual_seed(0)
+    # softmax([4, 3, 2]) ~= [0.665, 0.245, 0.090]; top_p=0.7 keeps {0, 1} and drops 2.
+    logits = torch.tensor([[4.0, 3.0, 2.0]]).expand(500, -1)
 
-    def sample(probabilities, num_samples):
-        nonlocal sampled_probabilities
-        assert num_samples == 1
-        sampled_probabilities = probabilities
-        return torch.tensor([[1]])
-
-    monkeypatch.setattr(torch, "multinomial", sample)
-    token = TextGenerationPipeline._sample_next_token(
-        logits=torch.tensor([[4.0, 3.0, 2.0]]),
+    tokens = TextGenerationPipeline._sample_next_token(
+        logits=logits,
         temperature=1.0,
         top_k=3,
         top_p=0.7,
     )
 
-    assert token.item() == 1
-    assert sampled_probabilities[0, 0] > 0
-    assert sampled_probabilities[0, 1] > 0
-    assert sampled_probabilities[0, 2] == 0
+    counts = torch.bincount(tokens.flatten(), minlength=3)
+    assert counts[0] > 0
+    assert counts[1] > 0
+    assert counts[2] == 0
+
+
+def test_gumbel_max_sampling_matches_softmax_distribution():
+    torch.manual_seed(0)
+    base_logits = torch.tensor([[1.0, 2.0, 0.5, -1.0]])
+    expected = torch.softmax(base_logits / 0.8, dim=-1)[0]
+
+    tokens = TextGenerationPipeline._sample_next_token(
+        logits=base_logits.expand(20_000, -1),
+        temperature=0.8,
+        top_k=None,
+        top_p=None,
+    )
+
+    empirical = torch.bincount(tokens.flatten(), minlength=4).float() / 20_000
+    torch.testing.assert_close(empirical, expected, atol=0.02, rtol=0)
+
+
+@pytest.mark.parametrize(
+    ("top_k", "top_p"),
+    [(None, None), (2, 0.9)],
+)
+def test_sample_next_token_handles_float16_low_temperature(top_k, top_p):
+    logits = torch.tensor([[100.0, 99.0, 98.0]], dtype=torch.float16)
+
+    token = TextGenerationPipeline._sample_next_token(
+        logits=logits,
+        temperature=0.001,
+        top_k=top_k,
+        top_p=top_p,
+    )
+
+    assert token.item() == 0
 
 
 @pytest.mark.parametrize(

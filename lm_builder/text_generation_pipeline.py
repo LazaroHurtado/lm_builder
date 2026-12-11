@@ -17,23 +17,32 @@ class TextGenerationPipeline:
         if temperature == 0:
             return torch.argmax(logits, dim=-1, keepdim=True)
 
-        logits = logits / temperature
-        if top_k is None and top_p is None:
-            return torch.multinomial(F.softmax(logits, dim=-1), num_samples=1)
-
-        if top_k is None:
-            candidate_logits, candidate_ids = logits.sort(dim=-1, descending=True)
-        else:
-            candidate_logits, candidate_ids = torch.topk(
+        logits = logits.float()
+        logits = (logits - logits.amax(dim=-1, keepdim=True)) / temperature
+        candidate_ids = None
+        if top_k is not None:
+            logits, candidate_ids = torch.topk(
                 logits, min(top_k, logits.size(-1)), dim=-1
             )
+        elif top_p is not None:
+            logits, candidate_ids = logits.sort(dim=-1, descending=True)
 
-        probabilities = F.softmax(candidate_logits, dim=-1)
         if top_p is not None:
+            probabilities = F.softmax(logits, dim=-1)
             remove = probabilities.cumsum(dim=-1) - probabilities >= top_p
-            probabilities.masked_fill_(remove, 0)
+            logits = logits.masked_fill(remove, float("-inf"))
 
-        sampled_index = torch.multinomial(probabilities, num_samples=1)
+        # Gumbel-max trick to sample without computing the full softmax distribution and inverse CDF
+        gumbel_noise = (
+            -torch.empty_like(logits)
+            .exponential_(1)
+            .clamp_min_(torch.finfo(logits.dtype).tiny)
+            .log()
+        )
+        sampled_index = torch.argmax(logits + gumbel_noise, dim=-1, keepdim=True)
+
+        if candidate_ids is None:
+            return sampled_index
         return candidate_ids.gather(dim=-1, index=sampled_index)
 
     @torch.no_grad()
