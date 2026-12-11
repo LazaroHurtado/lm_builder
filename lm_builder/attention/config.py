@@ -90,6 +90,7 @@ class AttentionLayerConfig:
     def build_config(config: dict) -> AttentionLayerConfig:
         if not isinstance(config, dict):
             raise TypeError("Attention layer config must be a mapping.")
+        config = dict(config)
 
         # Imported here to avoid importing the package while it is still
         # initializing this config module.

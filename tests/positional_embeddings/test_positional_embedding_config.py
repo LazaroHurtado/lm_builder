@@ -30,6 +30,16 @@ def test_build_config_resolves_type_and_constructor_kwargs():
     assert positional_embedding.base == 1_000_000.0
 
 
+def test_build_config_does_not_mutate_input_dict():
+    raw_config = {"type": "RotaryPE", "base": 1_000_000.0}
+
+    first = PositionalEmbeddingConfig.build_config(raw_config)
+    second = PositionalEmbeddingConfig.build_config(raw_config)
+
+    assert raw_config == {"type": "RotaryPE", "base": 1_000_000.0}
+    assert first == second
+
+
 def test_build_returns_independent_positional_embeddings():
     config = PositionalEmbeddingConfig.build_config({"type": "RotaryPE"})
 

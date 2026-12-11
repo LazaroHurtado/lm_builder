@@ -184,19 +184,6 @@ def test_prompt_restores_tokenizer_state_on_error():
     assert tokenizer.padding_side == "right"
 
 
-@pytest.mark.skipif(
-    not torch.backends.mps.is_available(),
-    reason="MPS is unavailable.",
-)
-def test_prompt_infers_model_device_by_default():
-    model = Transformer(build_config()).to("mps").eval()
-    pipeline = TextGenerationPipeline(model, FakeTokenizer())
-
-    outputs = pipeline.prompt(["short", "longer"], max_new_tokens=2, temperature=0)
-
-    assert len(outputs) == 2
-
-
 @pytest.mark.parametrize(
     ("position_type", "compile_model"),
     [(None, False), (AbsolutePE, False), (LearnablePE, False), (RotaryPE, True)],

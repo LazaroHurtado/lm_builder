@@ -471,3 +471,21 @@ num_layers: 2
 
     assert [layer.head_dim for layer in config.layers] == [6, 6]
     assert config.layers[0] is not config.layers[1]
+
+
+def test_attention_layer_build_config_does_not_mutate_input_dict():
+    raw_config = {
+        "type": "CausalMultiHeadAttention",
+        "context_length": 8,
+        "embedding_dimension": 16,
+        "num_heads": 4,
+    }
+
+    AttentionLayerConfig.build_config(raw_config)
+
+    assert raw_config == {
+        "type": "CausalMultiHeadAttention",
+        "context_length": 8,
+        "embedding_dimension": 16,
+        "num_heads": 4,
+    }

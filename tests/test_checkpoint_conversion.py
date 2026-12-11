@@ -1,10 +1,12 @@
 from collections import OrderedDict
 
+import pytest
 import torch
 
 from examples.gpt2 import GPT2Loader
 from examples.llama2 import Llama2Loader
 from examples.qwen3 import Qwen3Loader
+from lm_builder.utils import change_state_dict_names, combine_qkv_projections
 
 
 def test_gpt2_checkpoint_keeps_fused_qkv_projection():
@@ -104,3 +106,43 @@ def test_qwen_checkpoint_combines_qkv_and_keeps_qk_norms():
         state_dict["blocks.0.attn.k_norm.weight"],
         key_norm_weight,
     )
+
+
+def test_change_state_dict_names_detaches_and_makes_transposed_contiguous():
+    weight = torch.randn(4, 8, requires_grad=True)
+    bias = torch.randn(8, requires_grad=True)
+
+    renamed = change_state_dict_names(
+        {"a.weight": weight, "a.bias": bias},
+        [("a.", "b.")],
+        to_transpose=["a.weight"],
+    )
+
+    assert not renamed["b.weight"].requires_grad
+    assert renamed["b.weight"].is_contiguous()
+    assert not renamed["b.bias"].requires_grad
+    assert torch.equal(renamed["b.weight"], weight.detach().t())
+
+
+def test_change_state_dict_names_rejects_key_collisions():
+    with pytest.raises(ValueError, match="Duplicate state dict key"):
+        change_state_dict_names(
+            {"a.weight": torch.ones(2), "b.weight": torch.zeros(2)},
+            [("a.", "x."), ("b.", "x.")],
+        )
+
+
+def test_combine_qkv_projections_detaches_without_autograd_graph():
+    q = torch.ones(2, 4, requires_grad=True)
+    k = torch.ones(2, 4, requires_grad=True)
+    v = torch.ones(2, 4, requires_grad=True)
+
+    combined = combine_qkv_projections(
+        {
+            "blocks.0.attn.q_proj.weight": q,
+            "blocks.0.attn.k_proj.weight": k,
+            "blocks.0.attn.v_proj.weight": v,
+        }
+    )
+
+    assert not combined["blocks.0.attn.qkv_proj.weight"].requires_grad

@@ -33,6 +33,7 @@ def select_positional_embedding(weight, x, position_ids=None):
 
 
 def module_has_attr(config, key, primary_module, fallback_module=None):
+    config = dict(config)
     if key in config and isinstance(config[key], str):
         if hasattr(primary_module, config[key]):
             config[key] = getattr(primary_module, config[key])
@@ -43,12 +44,14 @@ def module_has_attr(config, key, primary_module, fallback_module=None):
     return config
 
 
+@torch.no_grad()
 def change_state_dict_names(
     original_state_dict: dict[str, torch.Tensor],
     name_changes: list[tuple[str, str]],
-    to_transpose: list[str] = [],
+    to_transpose: list[str] | None = None,
     remove_bias: bool = False,
 ):
+    to_transpose = to_transpose or []
     new_state_dict = OrderedDict({})
 
     for layer_name, parameters in original_state_dict.items():
@@ -65,15 +68,19 @@ def change_state_dict_names(
             changes_to_make,
             layer_name,
         )
-        if should_transpose:
-            parameters = parameters.t()
+        if new_name in new_state_dict:
+            raise ValueError(f"Duplicate state dict key after renaming: {new_name}")
 
-        with torch.no_grad():
-            new_state_dict[new_name] = parameters
+        parameters = parameters.detach()
+        if should_transpose:
+            parameters = parameters.t().contiguous()
+
+        new_state_dict[new_name] = parameters
 
     return new_state_dict
 
 
+@torch.no_grad()
 def combine_qkv_projections(state_dict: dict[str, torch.Tensor]):
     combined_state_dict = OrderedDict({})
     q_marker = ".attn.q_proj."
@@ -108,6 +115,6 @@ def combine_qkv_projections(state_dict: dict[str, torch.Tensor]):
             if query_name not in state_dict:
                 raise KeyError(f"{layer_name} has no matching query projection tensor.")
         else:
-            combined_state_dict[layer_name] = parameters
+            combined_state_dict[layer_name] = parameters.detach()
 
     return combined_state_dict

@@ -25,6 +25,7 @@ class PositionalEmbeddingConfig:
     def build_config(config: dict) -> Optional[PositionalEmbeddingConfig]:
         if not isinstance(config, dict):
             raise TypeError("qk_positional_embedding must be a mapping.")
+        config = dict(config)
 
         # Imported here to avoid importing the package while it is still
         # initializing this config module.
