@@ -468,3 +468,27 @@ def test_left_padding_does_not_change_content_logits(
         padded_logits[:1, -input_ids.size(1) :],
         atol=1e-6,
     )
+
+
+def test_last_token_only_matches_full_forward_last_position():
+    torch.manual_seed(0)
+    model = build_transformer().eval()
+    input_ids = torch.tensor([[1, 2, 3], [4, 5, 6]])
+
+    with torch.no_grad():
+        full_logits, _, _ = model(input_ids)
+        last_logits, loss, routing_loss = model(input_ids, last_token_only=True)
+
+    assert last_logits.shape == (2, 1, 10)
+    assert loss is None
+    assert routing_loss is None
+    torch.testing.assert_close(last_logits, full_logits[:, -1:, :])
+
+
+def test_last_token_only_rejects_targets():
+    model = build_transformer()
+    input_ids = torch.tensor([[1, 2, 3]])
+    targets = torch.tensor([[2, 3, 4]])
+
+    with pytest.raises(ValueError, match="last_token_only cannot be used with targets"):
+        model(input_ids, targets=targets, last_token_only=True)

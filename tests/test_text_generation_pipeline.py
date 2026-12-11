@@ -85,7 +85,7 @@ class ScriptedModel(nn.Module):
         self.inputs = []
         self.attention_masks = []
 
-    def forward(self, x, attention_mask=None):
+    def forward(self, x, attention_mask=None, *, last_token_only=False):
         next_token_ids = torch.tensor(
             self.generated_token_ids[len(self.inputs)], device=x.device
         )
@@ -93,7 +93,10 @@ class ScriptedModel(nn.Module):
         self.attention_masks.append(
             None if attention_mask is None else attention_mask.clone()
         )
-        logits = torch.full((*x.shape, 10), float("-inf"), device=x.device)
+        output_length = 1 if last_token_only else x.size(1)
+        logits = torch.full(
+            (x.size(0), output_length, 10), float("-inf"), device=x.device
+        )
         logits[:, -1].scatter_(1, next_token_ids[:, None], 0)
         return logits, None, None
 

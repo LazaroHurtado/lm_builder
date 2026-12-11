@@ -81,15 +81,18 @@ class Transformer(nn.Module):
             dtype=torch.long,
         ).expand(batch_size, -1)
 
-    def forward(  # pylint: disable=too-many-locals
+    def forward(  # pylint: disable=too-many-locals,too-many-arguments
         self,
         x,
         targets=None,
         attention_mask=None,
         position_ids=None,
+        last_token_only=False,
     ):
         B, T = x.size()  # pylint: disable=invalid-name
         assert T <= self.context_length
+        if last_token_only and targets is not None:
+            raise ValueError("last_token_only cannot be used with targets.")
 
         if attention_mask is not None:
             if attention_mask.shape != (B, T):
@@ -125,8 +128,11 @@ class Transformer(nn.Module):
             )
             if routing_loss is not None:
                 routing_losses.append(routing_loss)
+        
+        if last_token_only:
+            x = x[:, -1:, :]
         x = self.norm(x)
-        # (B, T, C) -> (B, T, V)
+        # (B, T, C) -> (B, T, V), or (B, 1, V) when last_token_only=True.
         logits = self.lm_head(x)
 
         cross_entropy_loss = None

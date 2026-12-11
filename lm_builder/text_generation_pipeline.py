@@ -97,7 +97,12 @@ class TextGenerationPipeline:
                 if attention_mask is not None
                 else None
             )
-            logits, _, _ = self.model(model_input, attention_mask=model_attention_mask)
+            
+            logits, _, _ = self.model(
+                model_input,
+                attention_mask=model_attention_mask,
+                last_token_only=True,
+            )
             next_id = self._sample_next_token(
                 logits[:, -1, :], temperature, top_k, top_p
             )
