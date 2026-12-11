@@ -97,7 +97,7 @@ class TextGenerationPipeline:
                 if attention_mask is not None
                 else None
             )
-            
+
             logits, _, _ = self.model(
                 model_input,
                 attention_mask=model_attention_mask,
@@ -157,7 +157,11 @@ class TextGenerationPipeline:
         # Tokenize
         tokenized_prompts = self._tokenize_prompts(prompts, apply_chat_template)
         input_ids = tokenized_prompts.input_ids.to(device)
-        attention_mask = tokenized_prompts.attention_mask.to(device)
+        attention_mask = (
+            None
+            if tokenized_prompts.attention_mask.all()
+            else tokenized_prompts.attention_mask.to(device)
+        )
 
         # Generate
         start = time.monotonic()

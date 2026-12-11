@@ -119,16 +119,26 @@ class Transformer(nn.Module):
                 position_ids,
             )
 
+        sdpa_masks = {}
         routing_losses = []
         for block in self.blocks:
+            mask_key = (block.attn.is_causal, block.attn.window_size)
+            if mask_key not in sdpa_masks:
+                sdpa_masks[mask_key] = block.attn.prepare_attention_mask(
+                    attention_mask,
+                    (B, T),
+                    x.device,
+                )
+            
             x, routing_loss = block(
                 x,
                 attention_mask=attention_mask,
                 qk_position_data=qk_position_data,
+                sdpa_mask=sdpa_masks[mask_key],
             )
             if routing_loss is not None:
                 routing_losses.append(routing_loss)
-        
+
         if last_token_only:
             x = x[:, -1:, :]
         x = self.norm(x)

@@ -187,6 +187,22 @@ def test_prompt_restores_tokenizer_state_on_error():
     assert tokenizer.padding_side == "right"
 
 
+def test_prompt_omits_all_ones_attention_mask_for_unpadded_inputs():
+    class UnpaddedTokenizer(FakeTokenizer):
+        def __call__(self, prompts, return_tensors, padding):
+            return SimpleNamespace(
+                input_ids=torch.tensor([[1, 2, 3]]),
+                attention_mask=torch.tensor([[1, 1, 1]]),
+            )
+
+    model = ScriptedModel([[4], [5]], context_length=6)
+    pipeline = TextGenerationPipeline(model, UnpaddedTokenizer())
+
+    pipeline.prompt("hello", max_new_tokens=2, temperature=0)
+
+    assert model.attention_masks == [None, None]
+
+
 @pytest.mark.parametrize(
     ("position_type", "compile_model"),
     [(None, False), (AbsolutePE, False), (LearnablePE, False), (RotaryPE, True)],

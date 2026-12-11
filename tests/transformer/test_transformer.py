@@ -6,6 +6,7 @@ from lm_builder.attention import (
     AttentionConfig,
     AttentionLayerConfig,
     CausalMultiHeadAttention,
+    GroupedQueryAttention,
 )
 from lm_builder.ffn import FeedForward, FeedForwardConfig
 from lm_builder.normalizers import RMSNorm
@@ -492,3 +493,60 @@ def test_last_token_only_rejects_targets():
 
     with pytest.raises(ValueError, match="last_token_only cannot be used with targets"):
         model(input_ids, targets=targets, last_token_only=True)
+
+
+def test_transformer_reuses_explicit_masks_per_unique_attention_pattern(monkeypatch):
+    config = TransformerConfig(
+        embedding_dimension=8,
+        context_length=6,
+        attention_config=AttentionConfig.build_config(
+            {
+                "num_heads": 2,
+                "ratio": [2, 1],
+                "layers": [
+                    {
+                        "type": "GroupedQueryAttention",
+                        "kv_heads": 1,
+                        "window_size": 3,
+                    },
+                    {"type": "CausalMultiHeadAttention"},
+                ],
+            },
+            num_layers=6,
+            context_length=6,
+            embedding_dimension=8,
+        ),
+        ffn_config=FeedForwardConfig(
+            embedding_dimension=8,
+            intermediate_dimension=16,
+            ffn_type=FeedForward,
+        ),
+        vocab_size=10,
+        num_layers=6,
+    )
+    model = Transformer(config).eval()
+    input_ids = torch.tensor([[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]])
+    attention_mask = torch.tensor([[0, 1, 1, 1, 1], [1, 1, 1, 1, 1]])
+
+    build_calls = 0
+    original_build = CausalMultiHeadAttention._build_base_attention_mask
+
+    def counting_build(self, query_length, key_length, device):
+        nonlocal build_calls
+        build_calls += 1
+        return original_build(self, query_length, key_length, device)
+
+    monkeypatch.setattr(
+        CausalMultiHeadAttention,
+        "_build_base_attention_mask",
+        counting_build,
+    )
+    with torch.no_grad():
+        logits, _, _ = model(input_ids, attention_mask=attention_mask)
+        compiled = torch.compile(model, backend="eager", fullgraph=True)
+        compiled_logits, _, _ = compiled(input_ids, attention_mask=attention_mask)
+
+    # 2 unique mask configs (window_size=3 and window_size=None) per forward pass.
+    assert build_calls == 4
+    torch.testing.assert_close(compiled_logits, logits)
+    assert isinstance(model.blocks[0].attn, GroupedQueryAttention)

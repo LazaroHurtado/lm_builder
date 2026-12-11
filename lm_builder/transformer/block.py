@@ -30,11 +30,13 @@ class Block(nn.Module):
         x: torch.Tensor,
         attention_mask=None,
         qk_position_data=None,
+        sdpa_mask=None,
     ):
         x = x + self.attn(
             self.attn_norm(x),
             attention_mask=attention_mask,
             qk_position_data=qk_position_data,
+            sdpa_mask=sdpa_mask,
         )
         ffn_out, routing_loss = self.ffn(
             self.ffn_norm(x),

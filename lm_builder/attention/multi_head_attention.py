@@ -102,19 +102,20 @@ class MultiHeadAttention(nn.Module):
     def _build_explicit_attention_mask(
         self,
         attention_mask,
-        query,
-        key,
+        mask_shape,
+        device,
     ):
+        batch_size, query_length, key_length = mask_shape
         # Combine structural and padding constraints into one boolean mask.
         base_mask = self._build_base_attention_mask(
-            query.size(2),
-            key.size(2),
-            query.device,
+            query_length,
+            key_length,
+            device,
         )
         if attention_mask is None:
             return base_mask
 
-        if attention_mask.shape != (query.size(0), key.size(2)):
+        if attention_mask.shape != (batch_size, key_length):
             raise ValueError("Attention mask must match the input sequence shape.")
 
         key_padding_mask = attention_mask.to(base_mask.device).ne(0)
@@ -128,12 +129,15 @@ class MultiHeadAttention(nn.Module):
             base_mask,
         )
 
-    def _prepare_attention_mask(
+    def prepare_attention_mask(
         self,
         attention_mask,
-        query,
-        key,
+        query_shape,
+        device,
+        key_length=None,
     ):
+        batch_size, query_length = query_shape
+        key_length = query_length if key_length is None else key_length
         # Prefer SDPA's implicit causal mode when no explicit mask is needed.
         use_causal_mask = (
             attention_mask is None and self.is_causal and self.window_size is None
@@ -143,8 +147,8 @@ class MultiHeadAttention(nn.Module):
         if attention_mask is not None or (self.is_causal and not use_causal_mask):
             combined_attention_mask = self._build_explicit_attention_mask(
                 attention_mask,
-                query,
-                key,
+                (batch_size, query_length, key_length),
+                device,
             )
         return combined_attention_mask, use_causal_mask
 
@@ -153,6 +157,7 @@ class MultiHeadAttention(nn.Module):
         x,
         attention_mask=None,
         qk_position_data=None,
+        sdpa_mask=None,
     ):
         # batch size, sequence length, embedding dimensionality.
         B, T, _ = x.size()
@@ -174,11 +179,15 @@ class MultiHeadAttention(nn.Module):
 
         k, v = self._repeat_kv_heads(k, v)
 
-        combined_attention_mask, use_causal_mask = self._prepare_attention_mask(
-            attention_mask,
-            q,
-            k,
-        )
+        if sdpa_mask is None:
+            combined_attention_mask, use_causal_mask = self.prepare_attention_mask(
+                attention_mask,
+                (B, q.size(2)),
+                q.device,
+                key_length=k.size(2),
+            )
+        else:
+            combined_attention_mask, use_causal_mask = sdpa_mask
         attn = F.scaled_dot_product_attention(  # pylint: disable=not-callable
             q,
             k,
