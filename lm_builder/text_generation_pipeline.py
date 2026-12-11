@@ -120,6 +120,26 @@ class TextGenerationPipeline:
             if eos_token_ids is not None and finished.all():
                 break
 
+    def _tokenize_prompts(self, prompts, apply_chat_template):
+        if isinstance(prompts, str):
+            prompts = [prompts]
+        if apply_chat_template:
+            prompts = self.tokenizer.apply_chat_template(
+                prompts, add_generation_prompt=True, tokenize=False
+            )
+
+        original_pad_token = self.tokenizer.pad_token
+        original_padding_side = self.tokenizer.padding_side
+        try:
+            if original_pad_token is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+            self.tokenizer.padding_side = "left"
+            return self.tokenizer(prompts, return_tensors="pt", padding=True)
+        finally:
+            if original_pad_token is None:
+                self.tokenizer.pad_token = original_pad_token
+            self.tokenizer.padding_side = original_padding_side
+
     def prompt(
         self,
         prompts,
@@ -129,38 +149,33 @@ class TextGenerationPipeline:
         device="cpu",
         **kwargs,
     ):
-        if isinstance(prompts, str):
-            prompts = [prompts]
-
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.tokenizer.padding_side = "left"
-
-        if apply_chat_template:
-            prompts = self.tokenizer.apply_chat_template(
-                prompts, add_generation_prompt=True, tokenize=False
-            )
-
-        tokenized_prompts = self.tokenizer(prompts, return_tensors="pt", padding=True)
+        # Tokenize
+        tokenized_prompts = self._tokenize_prompts(prompts, apply_chat_template)
         input_ids = tokenized_prompts.input_ids.to(device)
         attention_mask = tokenized_prompts.attention_mask.to(device)
+
+        # Generate
         start = time.monotonic()
         next_token_ids = self.generate(
             input_ids, attention_mask=attention_mask, **kwargs
         )
+
+        # Print
         output_ids = input_ids
         if stream:
-            previous_text = self.tokenizer.decode(
+            current_text = self.tokenizer.decode(
                 output_ids[0], skip_special_tokens=True
             )
+            printed_len = len(current_text)
             for next_id in next_token_ids:
                 output_ids = torch.cat((output_ids, next_id), dim=1)
                 current_text = self.tokenizer.decode(
                     output_ids[0], skip_special_tokens=True
                 )
-                print(current_text[len(previous_text) :], end="", flush=True)
-                previous_text = current_text
-            print()
+                if not current_text.endswith("\ufffd"):
+                    print(current_text[printed_len:], end="", flush=True)
+                    printed_len = len(current_text)
+            print(current_text[printed_len:], flush=True)
         else:
             output_ids = torch.cat([output_ids, *next_token_ids], dim=1)
 

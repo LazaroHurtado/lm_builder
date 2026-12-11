@@ -62,6 +62,8 @@ class FakeTokenizer:
     def __call__(self, prompts, return_tensors, padding):
         assert return_tensors == "pt"
         assert padding
+        self.seen_pad_token = self.pad_token
+        self.seen_padding_side = self.padding_side
         return SimpleNamespace(
             input_ids=torch.tensor([[0, 0, 2], [3, 4, 5]]),
             attention_mask=torch.tensor([[0, 0, 1], [1, 1, 1]]),
@@ -107,13 +109,92 @@ def test_prompt_extends_and_crops_input_and_padding_mask(stream, capsys):
     )
 
     assert outputs == ["0 0 2 1 1", "3 4 5 1 1"]
-    assert tokenizer.pad_token == tokenizer.eos_token
-    assert tokenizer.padding_side == "left"
+    assert tokenizer.seen_pad_token == tokenizer.eos_token
+    assert tokenizer.seen_padding_side == "left"
+    assert tokenizer.pad_token is None
+    assert tokenizer.padding_side is None
     assert torch.equal(model.inputs[0], torch.tensor([[0, 0, 2], [3, 4, 5]]))
     assert torch.equal(model.inputs[1], torch.tensor([[0, 2, 1], [4, 5, 1]]))
     assert torch.equal(model.attention_masks[0], torch.tensor([[0, 0, 1], [1, 1, 1]]))
     assert torch.equal(model.attention_masks[1], torch.tensor([[0, 1, 1], [1, 1, 1]]))
     assert capsys.readouterr().out == (" 1 1\n" if stream else "")
+
+
+def test_prompt_streaming_buffers_split_utf8_characters(capsys):
+    # Byte-level tokenizer: prompt "hi" ([1]), emoji "😀" split across [2, 3, 4], "!" ([5]).
+    token_bytes = {1: b"hi", 2: b"\xf0", 3: b"\x9f\x98", 4: b"\x80", 5: b"!"}
+
+    class ByteTokenizer(FakeTokenizer):
+        def __call__(self, prompts, return_tensors, padding):
+            return SimpleNamespace(
+                input_ids=torch.tensor([[1]]),
+                attention_mask=torch.tensor([[1]]),
+            )
+
+        def decode(self, output_ids, skip_special_tokens):
+            raw = b"".join(token_bytes[token] for token in output_ids.tolist())
+            return raw.decode("utf-8", errors="replace")
+
+    model = ScriptedModel([[2], [3], [4], [5]], context_length=8)
+    pipeline = TextGenerationPipeline(model, ByteTokenizer())
+
+    output = pipeline.prompt("hi", max_new_tokens=4, temperature=0, stream=True)
+
+    assert output == "hi😀!"
+    assert capsys.readouterr().out == "😀!\n"
+
+
+def test_prompt_streaming_flushes_trailing_incomplete_utf8(capsys):
+    token_bytes = {1: b"hi", 2: b"\xf0"}
+
+    class ByteTokenizer(FakeTokenizer):
+        def __call__(self, prompts, return_tensors, padding):
+            return SimpleNamespace(
+                input_ids=torch.tensor([[1]]),
+                attention_mask=torch.tensor([[1]]),
+            )
+
+        def decode(self, output_ids, skip_special_tokens):
+            raw = b"".join(token_bytes[token] for token in output_ids.tolist())
+            return raw.decode("utf-8", errors="replace")
+
+    model = ScriptedModel([[2]], context_length=8)
+    pipeline = TextGenerationPipeline(model, ByteTokenizer())
+
+    output = pipeline.prompt("hi", max_new_tokens=1, temperature=0, stream=True)
+
+    assert output == "hi\ufffd"
+    assert capsys.readouterr().out == "\ufffd\n"
+
+
+def test_prompt_restores_tokenizer_state_on_error():
+    class FailingTokenizer(FakeTokenizer):
+        padding_side = "right"
+
+        def __call__(self, prompts, return_tensors, padding):
+            raise RuntimeError("boom")
+
+    tokenizer = FailingTokenizer()
+    pipeline = TextGenerationPipeline(ScriptedModel([]), tokenizer)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        pipeline.prompt("hi", max_new_tokens=1)
+
+    assert tokenizer.pad_token is None
+    assert tokenizer.padding_side == "right"
+
+
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(),
+    reason="MPS is unavailable.",
+)
+def test_prompt_infers_model_device_by_default():
+    model = Transformer(build_config()).to("mps").eval()
+    pipeline = TextGenerationPipeline(model, FakeTokenizer())
+
+    outputs = pipeline.prompt(["short", "longer"], max_new_tokens=2, temperature=0)
+
+    assert len(outputs) == 2
 
 
 @pytest.mark.parametrize(
