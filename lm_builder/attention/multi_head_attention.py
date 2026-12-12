@@ -32,7 +32,6 @@ class MultiHeadAttention(nn.Module):
         assert (
             self.num_heads % self.kv_heads == 0
         ), "Number of query heads must be divisible by the number of key/value heads."
-        self.shared_heads = self.num_heads // self.kv_heads
 
         self.q_dim = self.num_heads * self.head_dim
         self.kv_dim = self.kv_heads * self.head_dim
@@ -76,13 +75,6 @@ class MultiHeadAttention(nn.Module):
         ).transpose(1, 2)
 
         return q_heads, k_heads, v_heads
-
-    def _repeat_kv_heads(self, key: torch.Tensor, value: torch.Tensor):
-        if 1 < self.kv_heads < self.num_heads:
-            key = key.repeat_interleave(self.shared_heads, dim=1)
-            value = value.repeat_interleave(self.shared_heads, dim=1)
-
-        return key, value
 
     def _build_base_attention_mask(
         self,
@@ -177,8 +169,6 @@ class MultiHeadAttention(nn.Module):
         if self.qk_positional_embedding is not None:
             q, k = self.qk_positional_embedding.apply_qk(q, k, qk_position_data)
 
-        k, v = self._repeat_kv_heads(k, v)
-
         if sdpa_mask is None:
             combined_attention_mask, use_causal_mask = self.prepare_attention_mask(
                 attention_mask,
@@ -195,6 +185,7 @@ class MultiHeadAttention(nn.Module):
             attn_mask=combined_attention_mask,
             dropout_p=self.attn_dropout.p if self.training else 0.0,
             is_causal=use_causal_mask,
+            enable_gqa=self.kv_heads != self.num_heads,
         )
 
         # Convert multi-headed shaped matrix back to original shape
