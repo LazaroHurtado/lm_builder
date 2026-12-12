@@ -1,12 +1,13 @@
-import math
+from contextlib import nullcontext
 from functools import partial
+import math
 from pathlib import Path
 
 import torch
 from datasets import load_dataset
-from torch import nn
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torch.utils.data import DataLoader
-from tqdm.auto import tqdm, trange
+from tqdm.auto import trange
 from transformers import AutoTokenizer
 
 from lm_builder.transformer import Transformer, TransformerConfig
@@ -14,33 +15,218 @@ from lm_builder.utils import get_device
 
 DATASET_NAME = "roneneldan/TinyStories"
 TOKENIZER_NAME = "openai-community/gpt2"
-CHECKPOINT_PATH = "tinystories_720m_weights.pth"
+CHECKPOINT_PATH = Path("tinystories_720m_weights.pth")
 MODEL_CONFIG_PATH = Path(__file__).with_name("tinystories_720m.yml")
 
 SHUFFLE_BUFFER_SIZE = 10_000
 BATCH_SIZE = 4
 GRADIENT_ACCUMULATION_STEPS = 16
-EPOCHS = 2
-LEARNING_RATE = 3e-4
+MAX_STEPS = 14_000
+WARMUP_STEPS = 200
+SAVE_EVERY_STEPS = 1_000
+
+MAX_LR = 3e-4
+MIN_LR = 3e-5
+WEIGHT_DECAY = 0.1
+MAX_GRAD_NORM = 1.0
 # Weight for the mixture-of-experts load-balancing (routing) auxiliary loss.
 ROUTING_LOSS_COEFFICIENT = 0.01
 SEED = 42
 
 
-def get_amp_dtype(device):
-    if device.type == "cuda" and torch.cuda.is_bf16_supported():
-        return torch.bfloat16
-    return torch.float16
+def build_optimizer(model: torch.nn.Module, device: torch.device) -> torch.optim.AdamW:
+    # Exclude 1D params (norms, biases) and stacked 2D MoE biases from weight decay.
+    decay, no_decay = [], []
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        (no_decay if param.ndim < 2 or name.endswith("bias") else decay).append(param)
+
+    return torch.optim.AdamW(
+        [
+            {"params": decay, "weight_decay": WEIGHT_DECAY},
+            {"params": no_decay, "weight_decay": 0.0},
+        ],
+        lr=MAX_LR,
+        betas=(0.9, 0.95),
+        fused=device.type == "cuda",
+    )
 
 
-def initialize_weights(module):
-    if isinstance(module, (nn.Embedding, nn.Linear)):
-        nn.init.normal_(module.weight, mean=0.0, std=0.02)
-    if isinstance(module, nn.Linear) and module.bias is not None:
-        nn.init.zeros_(module.bias)
+def pack_stories(batch, tokenizer, seq_len: int) -> dict[str, list[list[int]]]:
+    texts = [text for text in batch["text"] if text]
+    if not texts:
+        return {"tokens": []}
+
+    eos_id = tokenizer.eos_token_id
+    tokens = []
+    for ids in tokenizer(texts, add_special_tokens=False)["input_ids"]:
+        if not ids:
+            continue
+
+        for token_id in (*ids, eos_id):
+            tokens.append(token_id)
+
+    num_chunks = len(tokens) // seq_len
+    seq_len_chunkes_tokens = []
+    for i in range(0, num_chunks * seq_len, seq_len):
+        seq_len_chunkes_tokens.append(tokens[i : i + seq_len])
+
+    return {"tokens": seq_len_chunkes_tokens}
 
 
-def build_model(tokenizer):
+def build_dataloader(stories, tokenizer, context_length: int, pin_memory: bool):
+    packed = (
+        stories.repeat(None)
+        .shuffle(seed=SEED, buffer_size=SHUFFLE_BUFFER_SIZE)
+        .map(
+            partial(pack_stories, tokenizer=tokenizer, seq_len=context_length + 1),
+            batched=True,
+            remove_columns=["text"],
+        )
+        .with_format("torch")
+    )
+
+    return DataLoader(
+        packed,
+        batch_size=BATCH_SIZE,
+        drop_last=True,
+        pin_memory=pin_memory,
+        prefetch_factor=2,
+    )
+
+
+def train_step(model, batch_iter, optimizer, scaler, amp_dtype, device):
+    use_cuda = device.type == "cuda"
+    optimizer.zero_grad(set_to_none=True)
+
+    ce_loss_sum = torch.zeros((), device=device)
+    routing_loss_sum = torch.zeros((), device=device)
+    has_routing_loss = False
+
+    for _ in range(GRADIENT_ACCUMULATION_STEPS):
+        tokens = next(batch_iter)["tokens"].to(device, non_blocking=use_cuda)
+        input_ids, targets = tokens[:, :-1], tokens[:, 1:]
+
+        amp_ctx = torch.autocast("cuda", dtype=amp_dtype) if use_cuda else nullcontext()
+        with amp_ctx:
+            _, loss, routing_loss = model(input_ids, targets=targets)
+            total_loss = (
+                loss
+                if routing_loss is None
+                else loss + ROUTING_LOSS_COEFFICIENT * routing_loss
+            )
+
+        scaler.scale(total_loss / GRADIENT_ACCUMULATION_STEPS).backward()
+
+        ce_loss_sum += loss.detach()
+        if routing_loss is not None:
+            routing_loss_sum += routing_loss.detach()
+            has_routing_loss = True
+
+    scaler.unscale_(optimizer)
+    grad_norm = torch.nn.utils.clip_grad_norm_(
+        model.parameters(),
+        MAX_GRAD_NORM,
+        error_if_nonfinite=not scaler.is_enabled(),
+    )
+
+    scale_before = scaler.get_scale()
+    scaler.step(optimizer)
+    scaler.update()
+    stepped = not scaler.is_enabled() or scaler.get_scale() >= scale_before
+
+    avg_loss = (ce_loss_sum / GRADIENT_ACCUMULATION_STEPS).item()
+    if not math.isfinite(avg_loss):
+        raise FloatingPointError("Encountered non-finite training loss.")
+
+    return {
+        "loss": avg_loss,
+        "routing_loss": (
+            (routing_loss_sum / GRADIENT_ACCUMULATION_STEPS).item()
+            if has_routing_loss
+            else None
+        ),
+        "grad_norm": grad_norm.item(),
+        "stepped": stepped,
+    }
+
+
+def save_checkpoint(model: torch.nn.Module, path: Path) -> None:
+    tmp_path = path.with_suffix(f"{path.suffix}.tmp")
+    torch.save(model.state_dict(), tmp_path)
+    tmp_path.replace(path)
+
+
+def train(model: Transformer, tokenizer, stories, device: torch.device) -> None:
+    use_cuda = device.type == "cuda"
+    amp_dtype = (
+        torch.bfloat16 if use_cuda and torch.cuda.is_bf16_supported() else torch.float16
+    )
+
+    optimizer = build_optimizer(model, device)
+    scheduler = SequentialLR(
+        optimizer,
+        schedulers=[
+            LinearLR(
+                optimizer, start_factor=1 / WARMUP_STEPS, total_iters=WARMUP_STEPS
+            ),
+            CosineAnnealingLR(
+                optimizer,
+                T_max=max(1, MAX_STEPS - WARMUP_STEPS),
+                eta_min=MIN_LR,
+            ),
+        ],
+        milestones=[WARMUP_STEPS],
+    )
+    scaler = torch.amp.GradScaler(
+        "cuda", enabled=use_cuda and amp_dtype == torch.float16
+    )
+
+    # Compile once for CUDA; keep raw `model` untouched for clean state_dict saves.
+    train_model = torch.compile(model, fullgraph=False) if use_cuda else model
+    train_model.train()
+
+    batch_iter = iter(
+        build_dataloader(
+            stories,
+            tokenizer,
+            context_length=model.context_length,
+            pin_memory=use_cuda,
+        )
+    )
+
+    progress = trange(1, MAX_STEPS + 1, desc="Training")
+    for step in progress:
+        step_lr = optimizer.param_groups[0]["lr"]
+        metrics = train_step(
+            train_model, batch_iter, optimizer, scaler, amp_dtype, device
+        )
+        if metrics["stepped"]:
+            scheduler.step()
+
+        postfix = {
+            "loss": f"{metrics['loss']:.3f}",
+            "ppl": f"{math.exp(min(metrics['loss'], 20.0)):.1f}",
+            "grad": f"{metrics['grad_norm']:.2f}",
+            "lr": f"{step_lr:.1e}",
+        }
+        if metrics["routing_loss"] is not None:
+            postfix["route"] = f"{metrics['routing_loss']:.3f}"
+        if not metrics["stepped"]:
+            postfix["skipped"] = "1"
+        progress.set_postfix(**postfix)
+
+        if step % SAVE_EVERY_STEPS == 0:
+            save_checkpoint(model, CHECKPOINT_PATH)
+
+
+def main() -> None:
+    torch.manual_seed(SEED)
+    torch.set_float32_matmul_precision("high")
+    device = get_device()
+
+    tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_NAME)
     config = TransformerConfig.from_yml(MODEL_CONFIG_PATH)
     if config.vocab_size != len(tokenizer):
         raise ValueError(
@@ -48,216 +234,19 @@ def build_model(tokenizer):
             f"but {TOKENIZER_NAME} has {len(tokenizer)} tokens."
         )
 
-    model = Transformer(config)
-    model.apply(initialize_weights)
-
-    residual_std = 0.02 / math.sqrt(2 * config.num_layers)
-    for name, parameter in model.named_parameters():
-        if name.endswith(("attn.out_proj.weight", "ffn.down_proj.weight")):
-            nn.init.normal_(parameter, mean=0.0, std=residual_std)
-
-    return model
-
-
-def collate_stories(stories, tokenizer, context_length):
-    encoded = tokenizer(
-        [story["text"] + tokenizer.eos_token for story in stories],
-        max_length=context_length + 1,
-        padding=True,
-        return_tensors="pt",
-        truncation=True,
-    )
-    targets = encoded.input_ids[:, 1:].clone()
-    targets.masked_fill_(encoded.attention_mask[:, 1:] == 0, -1)
-
-    return {
-        "input_ids": encoded.input_ids[:, :-1],
-        "attention_mask": encoded.attention_mask[:, :-1],
-        "targets": targets,
-    }
-
-
-def build_dataloader(stories, tokenizer, context_length, epoch, pin_memory):
-    epoch_stories = stories.shuffle(
-        seed=SEED + epoch - 1,
-        buffer_size=SHUFFLE_BUFFER_SIZE,
-    )
-    return DataLoader(
-        epoch_stories,
-        batch_size=BATCH_SIZE,
-        collate_fn=partial(
-            collate_stories,
-            tokenizer=tokenizer,
-            context_length=context_length,
-        ),
-        pin_memory=pin_memory,
-    )
-
-
-def train_epoch(
-    model,
-    tokenizer,
-    stories,
-    optimizer,
-    scaler,
-    epoch,
-):  # pylint: disable=too-many-locals
-    device = next(model.parameters()).device
-    amp_dtype = get_amp_dtype(device)
-    model.train()
-    model = torch.compile(model, fullgraph=False)
-    running_loss = 0.0
-    running_routing_loss = 0.0
-    total_batches = math.ceil(stories.info.splits["train"].num_examples / BATCH_SIZE)
-    batch_progress = tqdm(
-        build_dataloader(
-            stories,
-            tokenizer,
-            model.context_length,
-            epoch,
-            pin_memory=device.type == "cuda",
-        ),
-        total=total_batches,
-        desc=f"Epoch {epoch}/{EPOCHS}",
-        leave=False,
-    )
-
-    average_loss = None
-    average_routing_loss = None
-    grad_norm = None
-    optimizer_steps = 0
-    optimizer.zero_grad(set_to_none=True)
-    for step, batch in enumerate(batch_progress, start=1):
-        batch = {
-            name: tensor.to(
-                device,
-                non_blocking=device.type == "cuda",
-            )
-            for name, tensor in batch.items()
-        }
-
-        with torch.autocast(
-            device_type=device.type,
-            dtype=amp_dtype,
-            enabled=device.type == "cuda",
-        ):
-            _, loss, routing_loss = model(
-                batch["input_ids"],
-                targets=batch["targets"],
-                attention_mask=batch["attention_mask"],
-            )
-
-        # Mixture-of-experts blocks return an auxiliary routing loss that keeps
-        # the router from collapsing onto a few experts. Dense feed-forward
-        # blocks return None, in which case the total loss is just the
-        # cross-entropy loss.
-        total_loss = loss
-        if routing_loss is not None:
-            total_loss = loss + ROUTING_LOSS_COEFFICIENT * routing_loss
-
-        if not torch.isfinite(total_loss).item():
-            raise FloatingPointError(
-                f"Non-finite loss at epoch {epoch}, training step {step}."
-            )
-
-        accumulation_group_start = (
-            (step - 1) // GRADIENT_ACCUMULATION_STEPS
-        ) * GRADIENT_ACCUMULATION_STEPS
-        accumulation_group_size = min(
-            GRADIENT_ACCUMULATION_STEPS,
-            total_batches - accumulation_group_start,
-        )
-        scaler.scale(total_loss / accumulation_group_size).backward()
-
-        should_update = step % GRADIENT_ACCUMULATION_STEPS == 0 or step == total_batches
-        if should_update:
-            scaler.unscale_(optimizer)
-            grad_norm = torch.nn.utils.clip_grad_norm_(
-                model.parameters(),
-                1.0,
-                error_if_nonfinite=True,
-            )
-            scaler.step(optimizer)
-            scaler.update()
-            optimizer.zero_grad(set_to_none=True)
-            optimizer_steps += 1
-
-        batch_loss = loss.item()
-        running_loss += batch_loss
-        average_loss = running_loss / step
-        postfix = {
-            "loss": f"{batch_loss:.3f}",
-            "avg_loss": f"{average_loss:.3f}",
-            "perplexity": f"{math.exp(min(average_loss, 20)):.1f}",
-            "grad_norm": f"{grad_norm.item():.2f}" if grad_norm is not None else "-",
-            "lr": f"{optimizer.param_groups[0]['lr']:.1e}",
-            "updates": optimizer_steps,
-        }
-        if routing_loss is not None:
-            running_routing_loss += routing_loss.item()
-            average_routing_loss = running_routing_loss / step
-            postfix["routing_loss"] = f"{average_routing_loss:.3f}"
-        batch_progress.set_postfix(**postfix)
-
-    if average_loss is None:
-        raise RuntimeError(
-            "The TinyStories stream did not produce any training batches."
-        )
-    return average_loss, average_routing_loss
-
-
-def train(model, tokenizer, stories, device):
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=LEARNING_RATE,
-        betas=(0.9, 0.95),
-        weight_decay=0.1,
-    )
-    amp_dtype = get_amp_dtype(device)
-    scaler = torch.amp.GradScaler(
-        "cuda",
-        enabled=device.type == "cuda" and amp_dtype == torch.float16,
-    )
-
-    epoch_progress = trange(1, EPOCHS + 1, desc="Training")
-    for epoch in epoch_progress:
-        average_loss, average_routing_loss = train_epoch(
-            model,
-            tokenizer,
-            stories,
-            optimizer,
-            scaler,
-            epoch,
-        )
-
-        postfix = {
-            "loss": f"{average_loss:.3f}",
-            "perplexity": f"{math.exp(min(average_loss, 20)):.1f}",
-        }
-        if average_routing_loss is not None:
-            postfix["routing_loss"] = f"{average_routing_loss:.3f}"
-        epoch_progress.set_postfix(**postfix)
-
-
-def main():
-    torch.manual_seed(SEED)
-    device = get_device()
-
-    tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_NAME)
-    tokenizer.pad_token = tokenizer.eos_token
-    tokenizer.padding_side = "right"
-
     stories = load_dataset(DATASET_NAME, split="train", streaming=True)
-    model = build_model(tokenizer).to(device)
-    parameter_count = sum(parameter.numel() for parameter in model.parameters())
-    print(f"Training a {parameter_count / 1e6:.1f}M parameter model on {device}.")
+    model = Transformer(config).to(device)
+
+    param_count = sum(p.numel() for p in model.parameters())
+    tokens_per_step = BATCH_SIZE * GRADIENT_ACCUMULATION_STEPS * model.context_length
+    print(f"Training a {param_count / 1e6:.1f}M parameter model on {device}.")
     print(
-        f"Physical batch size: {BATCH_SIZE}; "
-        f"effective batch size: {BATCH_SIZE * GRADIENT_ACCUMULATION_STEPS}."
+        f"Steps: {MAX_STEPS:,} | tokens/step: {tokens_per_step:,} "
+        f"(total: {MAX_STEPS * tokens_per_step / 1e6:.1f}M tokens)."
     )
 
     train(model, tokenizer, stories, device)
-    torch.save(model.state_dict(), CHECKPOINT_PATH)
+    save_checkpoint(model, CHECKPOINT_PATH)
     print(f"Saved weights to {CHECKPOINT_PATH}.")
 
 
