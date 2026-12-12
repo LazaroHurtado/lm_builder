@@ -96,46 +96,35 @@ class GroupedExperts(nn.Module):
     def forward(
         self,
         x,
-        flat_expert_weights,
-        flat_expert_indices,
-        expert_index,
+        expert_weights,
+        expert_indices,
     ):
-        # Fetch this expert's flat assignment positions, then map them
-        # back to token indices in the original input.
-        # Example:
-        #  Assume we have 3 tokens, top_k = 2, and 3 experts.
-        #  If each token has assignments [[2, 0], [1, 2], [2, 1]],
-        #  one possible assignment order is [1, 2, 5, 0, 3, 4].
-        #  Equal expert IDs may appear in a different order without
-        #  changing the grouping. Here expert 1's positions are [2, 5].
-        #  Dividing by top_k and flooring maps them to token IDs [1, 2].
+        flat_expert_indices = expert_indices.reshape(-1)
+        flat_expert_weights = expert_weights.reshape(-1)
 
-        # NOTE: We are doing sparse MoE routing by excluding the inactive experts,
-        # rather than running all experts with 0 masking
-        assignment_indices = torch.nonzero(
-            flat_expert_indices == expert_index,
-        ).flatten()
-        token_indices = torch.div(
-            assignment_indices,
-            self.top_k,
-            rounding_mode="floor",
-        )
+        order = flat_expert_indices.argsort()
+        token_indices = torch.div(order, self.top_k, rounding_mode="floor")
+        sorted_x = x.index_select(0, token_indices)
+        sorted_weights = flat_expert_weights.index_select(0, order)
+        counts = torch.bincount(
+            flat_expert_indices,
+            minlength=self.num_experts,
+        ).tolist()
 
-        # Choose the input tokens that are assigned to this expert and run them through the
-        # expert's linear layer
-        expert_inputs = x.index_select(0, token_indices)
-        expert_output = self._run_expert(expert_inputs, expert_index)
+        out = torch.zeros_like(x)
+        offset = 0
+        for expert_index, count in enumerate(counts):
+            if count == 0:
+                continue
+            end = offset + count
+            expert_output = self._run_expert(sorted_x[offset:end], expert_index)
+            weighted_output = expert_output * sorted_weights[offset:end].unsqueeze(
+                -1
+            ).to(expert_output.dtype)
+            out.index_add_(0, token_indices[offset:end], weighted_output.to(x.dtype))
+            offset = end
 
-        # Weight the expert's output by the routing weights for this expert
-        routing_weights = flat_expert_weights.index_select(
-            0,
-            assignment_indices,
-        )
-        weighted_output = expert_output * routing_weights.unsqueeze(-1).to(
-            expert_output.dtype
-        )
-
-        return token_indices, weighted_output.to(x.dtype)
+        return out
 
 
 class MixtureOfExperts(nn.Module):
@@ -234,31 +223,6 @@ class MixtureOfExperts(nn.Module):
         # N_e * (N_e * (1 / N_e^2)) = 1, which is the minimum value for this loss.
         return self.num_experts * torch.sum(tokens_per_expert * router_prob_per_expert)
 
-    def _execute_routed_experts(self, x, expert_weights, expert_indices):
-        flat_expert_indices = expert_indices.reshape(-1)
-        flat_expert_weights = expert_weights.reshape(-1)
-        routed_token_indices = []
-        weighted_outputs = []
-
-        for expert_index in range(self.num_experts):
-            token_indices, weighted_output = self.experts(
-                x,
-                flat_expert_weights,
-                flat_expert_indices,
-                expert_index,
-            )
-
-            # We have to keep track of which token indices had an expert assigned to
-            # so that we can later sum all expert contributions for a given token
-            routed_token_indices.append(token_indices)
-            weighted_outputs.append(weighted_output)
-
-        return torch.zeros_like(x).index_add(
-            0,
-            torch.cat(routed_token_indices),
-            torch.cat(weighted_outputs),
-        )
-
     def forward(self, x, token_mask=None):
         if x.ndim == 0:
             raise ValueError("MixtureOfExperts input must have at least one dimension.")
@@ -289,7 +253,7 @@ class MixtureOfExperts(nn.Module):
             return x.reshape(*orig_shape), routing_loss
 
         expert_weights = expert_logits.softmax(dim=-1)
-        out = self._execute_routed_experts(
+        out = self.experts(
             x,
             expert_weights,
             expert_indices,

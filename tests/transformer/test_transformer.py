@@ -543,10 +543,10 @@ def test_transformer_reuses_explicit_masks_per_unique_attention_pattern(monkeypa
     )
     with torch.no_grad():
         logits, _, _ = model(input_ids, attention_mask=attention_mask)
+        # 2 unique mask configs (window_size=3 and window_size=None) across 6 layers.
+        assert build_calls == 2
         compiled = torch.compile(model, backend="eager", fullgraph=True)
         compiled_logits, _, _ = compiled(input_ids, attention_mask=attention_mask)
 
-    # 2 unique mask configs (window_size=3 and window_size=None) per forward pass.
-    assert build_calls == 4
     torch.testing.assert_close(compiled_logits, logits)
     assert isinstance(model.blocks[0].attn, GroupedQueryAttention)
