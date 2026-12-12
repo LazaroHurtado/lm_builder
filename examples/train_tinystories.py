@@ -92,7 +92,6 @@ def build_dataloader(stories, tokenizer, context_length: int, pin_memory: bool):
         batch_size=BATCH_SIZE,
         drop_last=True,
         pin_memory=pin_memory,
-        prefetch_factor=2,
     )
 
 
