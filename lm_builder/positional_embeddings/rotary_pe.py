@@ -37,18 +37,12 @@ class RotaryPE:
             x.device.type != "meta" and position_ids.device.type != "meta"
         ), "RotaryPE does not support meta tensors."
 
-        batch_size = position_ids.shape[0]
         inv_freq = self.inv_freq.to(device=x.device, dtype=torch.float32)
-        inv_freq_expanded = inv_freq[None, :, None].expand(batch_size, -1, 1)
-        position_ids_expanded = position_ids[:, None, :].to(
-            device=x.device,
-            dtype=torch.float32,
-        )
-
         with torch.autocast(device_type=x.device.type, enabled=False):
             freqs = (
-                inv_freq_expanded.float() @ position_ids_expanded.float()
-            ).transpose(1, 2)
+                position_ids.to(device=x.device, dtype=torch.float32).unsqueeze(-1)
+                * inv_freq
+            )
             emb = torch.cat((freqs, freqs), dim=-1)
             cos = emb.cos()
             sin = emb.sin()
