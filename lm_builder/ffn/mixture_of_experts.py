@@ -252,7 +252,7 @@ class MixtureOfExperts(nn.Module):
         if x.numel() == 0:
             return x.reshape(*orig_shape), routing_loss
 
-        expert_weights = expert_logits.softmax(dim=-1)
+        expert_weights = expert_logits.softmax(dim=-1, dtype=torch.float32)
         out = self.experts(
             x,
             expert_weights,

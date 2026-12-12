@@ -160,7 +160,7 @@ class TextGenerationPipeline:
             current_text = self.tokenizer.decode(
                 torch.tensor(window), skip_special_tokens=True
             )
-            
+
             if not current_text.endswith("\ufffd"):
                 delta = current_text[printed_len:]
                 if delta:

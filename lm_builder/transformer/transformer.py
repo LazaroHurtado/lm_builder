@@ -129,7 +129,7 @@ class Transformer(nn.Module):
                     (B, T),
                     x.device,
                 )
-            
+
             x, routing_loss = block(
                 x,
                 attention_mask=attention_mask,
