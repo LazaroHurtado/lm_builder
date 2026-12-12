@@ -170,6 +170,47 @@ def test_prompt_streaming_flushes_trailing_incomplete_utf8(capsys):
     assert capsys.readouterr().out == "\ufffd\n"
 
 
+def test_prompt_streaming_trims_window_across_long_sequences_and_utf8(capsys):
+    # Prompt exceeds the 32-token decode window; generated tokens cross multiple
+    # window trims including a 3-token UTF-8 emoji right across a trim boundary.
+    token_bytes = {1: b"a", 2: b"\xf0", 3: b"\x9f\x98", 4: b"\x80", 5: b"!"}
+    max_decoded_len = 0
+
+    class TrackingByteTokenizer(FakeTokenizer):
+        def __call__(self, prompts, return_tensors, padding):
+            return SimpleNamespace(
+                input_ids=torch.ones((1, 40), dtype=torch.long),
+                attention_mask=torch.ones((1, 40), dtype=torch.long),
+            )
+
+        def decode(self, output_ids, skip_special_tokens):
+            nonlocal max_decoded_len
+            max_decoded_len = max(max_decoded_len, len(output_ids))
+            raw = b"".join(token_bytes[token] for token in output_ids.tolist())
+            return raw.decode("utf-8", errors="replace")
+
+        def batch_decode(self, output_ids, skip_special_tokens):
+            return [
+                b"".join(token_bytes[t] for t in row.tolist()).decode(
+                    "utf-8", errors="replace"
+                )
+                for row in output_ids
+            ]
+
+    generated = [[1]] * 30 + [[2], [3], [4], [5]] + [[1]] * 35
+    model = ScriptedModel(generated, context_length=128)
+    pipeline = TextGenerationPipeline(model, TrackingByteTokenizer())
+
+    output = pipeline.prompt(
+        "a" * 40, max_new_tokens=len(generated), temperature=0, stream=True
+    )
+
+    expected_streamed = ("a" * 30) + "😀!" + ("a" * 35)
+    assert output == ("a" * 40) + expected_streamed
+    assert capsys.readouterr().out == f"{expected_streamed}\n"
+    assert max_decoded_len <= 36
+
+
 def test_prompt_restores_tokenizer_state_on_error():
     class FailingTokenizer(FakeTokenizer):
         padding_side = "right"

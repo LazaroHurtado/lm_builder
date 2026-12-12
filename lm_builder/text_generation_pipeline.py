@@ -145,6 +145,38 @@ class TextGenerationPipeline:
                 self.tokenizer.pad_token = original_pad_token
             self.tokenizer.padding_side = original_padding_side
 
+    def _stream_tokens(self, input_ids, next_token_ids, window_limit=32):
+        chunks = [input_ids]
+        window = input_ids[0, -window_limit:].tolist()
+        current_text = self.tokenizer.decode(
+            torch.tensor(window), skip_special_tokens=True
+        )
+        printed_len = len(current_text)
+        last_print_idx = len(window)
+
+        for next_id in next_token_ids:
+            chunks.append(next_id)
+            window.append(next_id[0, 0].item())
+            current_text = self.tokenizer.decode(
+                torch.tensor(window), skip_special_tokens=True
+            )
+            
+            if not current_text.endswith("\ufffd"):
+                delta = current_text[printed_len:]
+                if delta:
+                    print(delta, end="", flush=True)
+                    printed_len = len(current_text)
+                    if len(window) >= window_limit:
+                        window = window[last_print_idx:]
+                        current_text = self.tokenizer.decode(
+                            torch.tensor(window), skip_special_tokens=True
+                        )
+                        printed_len = len(current_text)
+                    last_print_idx = len(window)
+
+        print(current_text[printed_len:], flush=True)
+        return torch.cat(chunks, dim=1)
+
     def prompt(
         self,
         prompts,
@@ -170,23 +202,10 @@ class TextGenerationPipeline:
         )
 
         # Print
-        output_ids = input_ids
         if stream:
-            current_text = self.tokenizer.decode(
-                output_ids[0], skip_special_tokens=True
-            )
-            printed_len = len(current_text)
-            for next_id in next_token_ids:
-                output_ids = torch.cat((output_ids, next_id), dim=1)
-                current_text = self.tokenizer.decode(
-                    output_ids[0], skip_special_tokens=True
-                )
-                if not current_text.endswith("\ufffd"):
-                    print(current_text[printed_len:], end="", flush=True)
-                    printed_len = len(current_text)
-            print(current_text[printed_len:], flush=True)
+            output_ids = self._stream_tokens(input_ids, next_token_ids)
         else:
-            output_ids = torch.cat([output_ids, *next_token_ids], dim=1)
+            output_ids = torch.cat([input_ids, *next_token_ids], dim=1)
 
         if debug:
             print(f"Generation took {time.monotonic() - start:.2f} seconds")
