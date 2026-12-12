@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .casual_attention import CausalMultiHeadAttention
+from .causal_attention import CausalMultiHeadAttention
 from .config import AttentionLayerConfig
 
 
