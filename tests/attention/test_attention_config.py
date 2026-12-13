@@ -172,6 +172,31 @@ def test_attention_layer_can_disable_shared_qk_norm():
     assert configs[1].qk_norm is None
 
 
+def test_build_configs_merges_clones_and_disables_post_norm():
+    configs = build_attention_configs(
+        num_layers=3,
+        post_norm={"type": "RMSNorm", "eps": 1e-5},
+        ratio=[2, 1],
+        layers=[
+            {
+                "type": "GroupedQueryAttention",
+                "kv_heads": 2,
+                "post_norm": {"eps": 1e-6},
+            },
+            {
+                "type": "CausalMultiHeadAttention",
+                "post_norm": None,
+            },
+        ],
+    )
+
+    assert configs[0].post_norm.normalizer_type is RMSNorm
+    assert configs[0].post_norm.kwargs == {"eps": 1e-6}
+    assert configs[0].post_norm is not configs[1].post_norm
+    assert configs[0].post_norm.kwargs is not configs[1].post_norm.kwargs
+    assert configs[2].post_norm is None
+
+
 def test_qk_norm_is_disabled_by_default():
     configs = build_attention_configs(num_layers=2)
 

@@ -596,3 +596,66 @@ def test_transformer_reuses_explicit_masks_per_unique_attention_pattern(monkeypa
 
     torch.testing.assert_close(compiled_logits, logits)
     assert isinstance(model.blocks[0].attn, GroupedQueryAttention)
+
+
+def test_block_applies_optional_sandwich_post_norms_and_compiles():
+    config = TransformerConfig.build_config(
+        {
+            "embedding_dimension": 8,
+            "context_length": 4,
+            "vocab_size": 10,
+            "num_layers": 1,
+            "attention_config": {
+                "num_heads": 2,
+                "norm": {"type": "RMSNorm"},
+                "post_norm": {"type": "RMSNorm", "eps": 1e-5},
+                "layers": [{"type": "CausalMultiHeadAttention"}],
+            },
+            "ffn_config": {
+                "type": "FeedForward",
+                "intermediate_dimension": 16,
+                "norm": {"type": "RMSNorm"},
+                "post_norm": {"type": "RMSNorm", "eps": 2e-5},
+            },
+            "norm": {"type": "RMSNorm"},
+        }
+    )
+    model = Transformer(config)
+    block = model.blocks[0]
+    with torch.no_grad():
+        block.post_attn_norm.weight.fill_(2.0)
+        block.post_ffn_norm.weight.fill_(0.5)
+
+    x = torch.randn(2, 4, 8)
+    expected_attn = block.post_attn_norm(block.attn(block.attn_norm(x)))
+    expected_mid = x + expected_attn
+    expected_ffn, _ = block.ffn(block.ffn_norm(expected_mid))
+    expected_out = expected_mid + block.post_ffn_norm(expected_ffn)
+
+    actual_out, _ = block(x)
+    torch.testing.assert_close(actual_out, expected_out)
+
+    input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
+    targets = torch.tensor([[2, 3, 4, 5], [6, 7, 8, 9]])
+    torch.compiler.reset()
+    compiled = torch.compile(model, backend="eager", fullgraph=True)
+    logits, loss, _ = compiled(input_ids, targets)
+    loss.backward()
+
+    assert isinstance(block.post_attn_norm, RMSNorm)
+    assert isinstance(block.post_ffn_norm, RMSNorm)
+    assert logits.shape == (2, 4, 10)
+    assert block.post_attn_norm.weight.grad.abs().sum() > 0
+    assert block.post_ffn_norm.weight.grad.abs().sum() > 0
+
+
+def test_block_omits_post_norm_parameters_when_disabled():
+    model = build_transformer()
+    block = model.blocks[0]
+
+    assert block.post_attn_norm is None
+    assert block.post_ffn_norm is None
+    assert all(
+        "post_attn_norm" not in key and "post_ffn_norm" not in key
+        for key in model.state_dict()
+    )

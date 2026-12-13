@@ -74,11 +74,14 @@ layers). Positional embedding fields other than `type` are stored as constructor
 keyword arguments. `Transformer` builds one shared positional embedding instance
 per unique `(config, head_dim)` combination.
 
-`norm` configures residual-stream normalization before attention. Optional
-`qk_norm` builds independent query and key normalizers over each head's
-`head_dim`. They run after head shaping and before positional embeddings and
-GQA/MQA key-value head sharing. Values are not normalized. Omit
-`qk_norm` to preserve the original attention behavior and parameter layout.
+`norm` configures residual-stream normalization before attention (and `ffn_config.norm`
+before the feed-forward network). Optional `post_norm` on `attention_config` or
+`ffn_config` enables sandwich normalization, normalizing each sublayer's output
+before adding it back to the residual stream. Optional `qk_norm` builds independent
+query and key normalizers over each head's `head_dim`. They run after head shaping
+and before positional embeddings and GQA/MQA key-value head sharing. Values are not
+normalized. Omit `qk_norm` or `post_norm` to preserve the original behavior and
+parameter layout.
 
 Q/K positional embeddings use a two-phase interface. `Transformer.forward()`
 calls `prepare()` once per unique positional embedding instance and shares the

@@ -38,6 +38,7 @@ def _merge_layer_config(shared_config, layer):
     merged = dict(shared_config)
     for key, allow_none in (
         ("norm", False),
+        ("post_norm", True),
         ("qk_norm", True),
         ("qk_positional_embedding", True),
     ):
@@ -75,6 +76,7 @@ class AttentionConfig:
     attn_dropout: float = 0.0
     resid_dropout: float = 0.0
     norm: NormalizerConfig = field(default_factory=NormalizerConfig)
+    post_norm: Optional[NormalizerConfig] = None
     qk_norm: Optional[NormalizerConfig] = None
     qk_positional_embedding: Optional[PositionalEmbeddingConfig] = None
     head_dim: Optional[int] = None
@@ -102,6 +104,7 @@ class AttentionConfig:
         return replace(
             self,
             norm=self.norm.clone(),
+            post_norm=None if self.post_norm is None else self.post_norm.clone(),
             qk_norm=None if self.qk_norm is None else self.qk_norm.clone(),
             qk_positional_embedding=(
                 None
@@ -130,6 +133,8 @@ class AttentionConfig:
             config["attention_type"] = config["type"]
 
         config["norm"] = NormalizerConfig.build_config(config.get("norm"))
+        if config.get("post_norm") is not None:
+            config["post_norm"] = NormalizerConfig.build_config(config["post_norm"])
         if config.get("qk_norm") is not None:
             config["qk_norm"] = NormalizerConfig.build_config(config["qk_norm"])
         if config.get("qk_positional_embedding") is not None:

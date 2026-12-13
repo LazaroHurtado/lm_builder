@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Type
+from typing import Optional, Type
 
 from torch import nn
 
@@ -21,11 +21,13 @@ class FeedForwardConfig:
     top_k: int = 0
     num_shared_experts: int = 0
     norm: NormalizerConfig = field(default_factory=NormalizerConfig)
+    post_norm: Optional[NormalizerConfig] = None
 
     def clone(self) -> FeedForwardConfig:
         return replace(
             self,
             norm=self.norm.clone(),
+            post_norm=None if self.post_norm is None else self.post_norm.clone(),
         )
 
     @staticmethod
@@ -51,5 +53,7 @@ class FeedForwardConfig:
         config["ffn_type"] = config.pop("type")
         config["embedding_dimension"] = embedding_dimension
         config["norm"] = NormalizerConfig.build_config(config.get("norm"))
+        if config.get("post_norm") is not None:
+            config["post_norm"] = NormalizerConfig.build_config(config["post_norm"])
 
         return FeedForwardConfig(**config)
