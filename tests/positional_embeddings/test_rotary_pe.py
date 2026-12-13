@@ -10,6 +10,7 @@ from lm_builder.attention import (
     AttentionLayerConfig,
     CausalMultiHeadAttention,
 )
+from lm_builder.positional_embeddings import PositionalEmbeddingConfig
 from lm_builder.positional_embeddings.rotary_pe import RotaryPE
 
 NUM_HEAD = 4
@@ -211,3 +212,108 @@ def test_mps_autocast_keeps_rotary_frequencies_in_float32(rope: RotaryPE):
     assert torch.isfinite(sin).all()
     torch.testing.assert_close(cos.cpu(), expected_cos, atol=1e-5, rtol=1e-5)
     torch.testing.assert_close(sin.cpu(), expected_sin, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("head_dim", "base", "scaling_factor", "original_context_length"),
+    [
+        (64, 10_000.0, 4.0, 4096),
+        (128, 10_000.0, 4.0, 8192),
+        (128, 1_000_000.0, 4.0, 32768),
+        (64, 10_000.0, 8.0, 2048),
+    ],
+)
+def test_yarn_scaling_matches_hugging_face(
+    head_dim,
+    base,
+    scaling_factor,
+    original_context_length,
+):
+    extended_context = int(original_context_length * scaling_factor)
+    rope = RotaryPE(
+        head_dim,
+        extended_context,
+        base,
+        scaling_factor=scaling_factor,
+    )
+    hf_config = LlamaConfig(
+        max_position_embeddings=extended_context,
+        head_dim=head_dim,
+        rope_theta=base,
+        rope_scaling={
+            "rope_type": "yarn",
+            "factor": scaling_factor,
+            "original_max_position_embeddings": original_context_length,
+            "beta_slow": 1.0,
+            "beta_fast": 32.0,
+        },
+    )
+    hf_yarn = LlamaRotaryEmbedding(hf_config, device="cpu")
+
+    q = torch.randn(2, NUM_HEAD, 4, head_dim)
+    k = torch.randn_like(q)
+    position_ids = torch.tensor(
+        [
+            [0, 100, original_context_length, extended_context - 1],
+            [1, 512, original_context_length + 10, extended_context - 5],
+        ]
+    )
+
+    torch.testing.assert_close(rope.inv_freq, hf_yarn.inv_freq, atol=1e-6, rtol=1e-6)
+    assert rope.attention_factor == pytest.approx(hf_yarn.attention_scaling)
+
+    q_rot, k_rot = rope.apply_qk(q, k, rope.prepare(q, position_ids))
+    hf_cos, hf_sin = hf_yarn(q, position_ids)
+    q_hf, k_hf = apply_rotary_pos_emb(q, k, hf_cos, hf_sin, unsqueeze_dim=1)
+
+    torch.testing.assert_close(q_rot, q_hf, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(k_rot, k_hf, atol=1e-5, rtol=1e-5)
+
+
+def test_yarn_builds_from_config_and_compiles_fullgraph():
+    config = PositionalEmbeddingConfig.build_config(
+        {
+            "type": "RotaryPE",
+            "base": 10_000.0,
+            "scaling_factor": 4.0,
+            "original_context_length": 4096,
+            "attention_factor": 1.25,
+        }
+    )
+    with torch.device("meta"):
+        rope = config.build(embedding_dimension=HEAD_DIM, context_length=16384)
+
+    assert rope.inv_freq.device.type == "cpu"
+    assert rope.attention_factor == 1.25
+
+    q = torch.randn(2, NUM_HEAD, 4, HEAD_DIM)
+    k = torch.randn_like(q)
+    position_ids = torch.tensor([[0, 100, 4096, 12000], [1, 2, 3, 4]])
+
+    def apply_rope(query, key, positions):
+        return rope.apply_qk(query, key, rope.prepare(query, positions))
+
+    compiled = torch.compile(apply_rope, backend="eager", fullgraph=True)
+    expected = apply_rope(q, k, position_ids)
+    actual = compiled(q, k, position_ids)
+
+    torch.testing.assert_close(actual[0], expected[0])
+    torch.testing.assert_close(actual[1], expected[1])
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"scaling_factor": 0.5},
+        {"scaling_factor": True},
+        {"scaling_factor": float("inf")},
+        {"scaling_factor": 4.0, "beta_slow": 0.0},
+        {"scaling_factor": 4.0, "beta_slow": 32.0, "beta_fast": 32.0},
+        {"scaling_factor": 4.0, "original_context_length": 0},
+        {"scaling_factor": 4.0, "attention_factor": 0.0},
+        {"base": 1.0, "scaling_factor": 4.0},
+    ],
+)
+def test_yarn_rejects_invalid_scaling_parameters(kwargs):
+    with pytest.raises(ValueError):
+        RotaryPE(HEAD_DIM, 4096, **kwargs)

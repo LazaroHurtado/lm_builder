@@ -85,7 +85,10 @@ The configured embedding is bound to each attention module during construction,
 so layer `forward()` calls receive only that prepared position data. Each layer
 then calls `apply_qk()` to transform its own query and key tensors. RoPE therefore
 computes its cosines and sines once per model forward without storing mutable
-position tables.
+position tables. `RotaryPE` also supports built-in YaRN context scaling via
+`scaling_factor` (default `1.0`), with optional `original_context_length`
+(defaults to `context_length / scaling_factor`), `beta_slow`, `beta_fast`, and
+`attention_factor` overrides.
 
 ### Tied input and output embeddings
 
