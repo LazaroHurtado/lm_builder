@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ -x ".venv/bin/pytest" ]; then
+    run=".venv/bin/"
+else
+    run="uv run "
+fi
+
+${run}black --check .
+${run}pylint lm_builder
+${run}pytest -q

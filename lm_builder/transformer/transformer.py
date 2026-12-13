@@ -13,22 +13,22 @@ class Transformer(nn.Module):
         self.embedding_dim = config.embedding_dimension
         self.context_length = config.context_length
 
-        qk_positional_embedding_config = config.attention_config.qk_positional_embedding
-        self.qk_positional_embedding = None
-        if qk_positional_embedding_config is not None:
-            self.qk_positional_embedding = qk_positional_embedding_config.build(
-                config.attention_config.layers[0].head_dim,
-                self.context_length,
+        qk_embeddings = {}
+        blocks = []
+        for attention_config in config.attention_config:
+            pe_key = attention_config.qk_positional_embedding_key
+            if pe_key is not None and pe_key not in qk_embeddings:
+                qk_embeddings[pe_key] = attention_config.qk_positional_embedding.build(
+                    attention_config.head_dim,
+                    self.context_length,
+                )
+            blocks.append(
+                Block(
+                    attention_config=attention_config,
+                    ffn_config=config.ffn_config.clone(),
+                    qk_positional_embedding=qk_embeddings.get(pe_key),
+                )
             )
-
-        blocks = [
-            Block(
-                attention_config=attention_config,
-                ffn_config=config.ffn_config.clone(),
-                qk_positional_embedding=self.qk_positional_embedding,
-            )
-            for attention_config in config.attention_config.layers
-        ]
 
         self.wte = config.token_embedding(config.vocab_size, self.embedding_dim)
         self.wpe = (
@@ -112,16 +112,15 @@ class Transformer(nn.Module):
 
         x = self.dropout(x)  # (B, T, C)
 
-        qk_position_data = None
-        if self.qk_positional_embedding is not None:
-            qk_position_data = self.qk_positional_embedding.prepare(
-                x,
-                position_ids,
-            )
-
+        qk_position_data = {}
         sdpa_masks = {}
         routing_losses = []
-        for block in self.blocks:
+        for block, attention_config in zip(self.blocks, self.config.attention_config):
+            pe = block.attn.qk_positional_embedding
+            pe_key = attention_config.qk_positional_embedding_key
+            if pe is not None and pe_key not in qk_position_data:
+                qk_position_data[pe_key] = pe.prepare(x, position_ids)
+
             mask_key = (block.attn.is_causal, block.attn.window_size)
             if mask_key not in sdpa_masks:
                 sdpa_masks[mask_key] = block.attn.prepare_attention_mask(
@@ -133,7 +132,7 @@ class Transformer(nn.Module):
             x, routing_loss = block(
                 x,
                 attention_mask=attention_mask,
-                qk_position_data=qk_position_data,
+                qk_position_data=qk_position_data.get(pe_key),
                 sdpa_mask=sdpa_masks[mask_key],
             )
             if routing_loss is not None:

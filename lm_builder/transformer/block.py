@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from ..attention import AttentionLayerConfig
+from ..attention import AttentionConfig
 from ..ffn import FeedForwardConfig
 
 
@@ -9,7 +9,7 @@ class Block(nn.Module):
 
     def __init__(
         self,
-        attention_config: AttentionLayerConfig,
+        attention_config: AttentionConfig,
         ffn_config: FeedForwardConfig,
         qk_positional_embedding=None,
     ):

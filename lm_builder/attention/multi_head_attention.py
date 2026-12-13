@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .config import AttentionLayerConfig
+from .config import AttentionConfig
 
 
 class MultiHeadAttention(nn.Module):
@@ -13,7 +13,7 @@ class MultiHeadAttention(nn.Module):
 
     def __init__(
         self,
-        config: AttentionLayerConfig,
+        config: AttentionConfig,
         qk_positional_embedding=None,
     ):
         super().__init__()
@@ -50,7 +50,7 @@ class MultiHeadAttention(nn.Module):
         self.attn_dropout = nn.Dropout(config.attn_dropout)
         self.resid_dropout = nn.Dropout(config.resid_dropout)
 
-    def _get_num_kv_heads(self, config: AttentionLayerConfig):
+    def _get_num_kv_heads(self, config: AttentionConfig):
         return config.num_heads
 
     def get_qkv(self, x: torch.Tensor):

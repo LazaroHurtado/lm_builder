@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Optional, Type
 
 from torch import nn
@@ -21,8 +21,20 @@ class PositionalEmbeddingConfig:
         )
         return positional_embedding
 
+    def clone(self) -> PositionalEmbeddingConfig:
+        return replace(self, kwargs=dict(self.kwargs))
+
+    def cache_key(self, embedding_dimension: int):
+        return (
+            self.positional_embedding_type,
+            embedding_dimension,
+            tuple(sorted(self.kwargs.items())),
+        )
+
     @staticmethod
-    def build_config(config: dict) -> Optional[PositionalEmbeddingConfig]:
+    def build_config(config) -> Optional[PositionalEmbeddingConfig]:
+        if isinstance(config, PositionalEmbeddingConfig):
+            return config
         if not isinstance(config, dict):
             raise TypeError("qk_positional_embedding must be a mapping.")
         config = dict(config)

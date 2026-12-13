@@ -4,7 +4,6 @@ from torch.nn import functional as F
 
 from lm_builder.attention import (
     AttentionConfig,
-    AttentionLayerConfig,
     CausalMultiHeadAttention,
     GroupedQueryAttention,
 )
@@ -43,16 +42,18 @@ def build_attention_configs(
     attention_type=CausalMultiHeadAttention,
     **kwargs,
 ):
-    return AttentionConfig(
-        qk_positional_embedding=qk_positional_embedding,
-        layers=[
-            AttentionLayerConfig(
-                attention_type=attention_type,
-                **kwargs,
-            )
-            for _ in range(num_layers)
-        ],
-    )
+    return [
+        AttentionConfig(
+            attention_type=attention_type,
+            qk_positional_embedding=(
+                None
+                if qk_positional_embedding is None
+                else qk_positional_embedding.clone()
+            ),
+            **kwargs,
+        )
+        for _ in range(num_layers)
+    ]
 
 
 def build_transformer(tie_word_embeddings=False):
@@ -149,14 +150,12 @@ def test_qk_positional_embedding_prepares_once_and_applies_per_layer():
     model = Transformer(config)
     second_model = Transformer(config)
 
-    model_position = model.qk_positional_embedding
+    model_position = model.blocks[0].attn.qk_positional_embedding
+    second_position = second_model.blocks[0].attn.qk_positional_embedding
     model(torch.tensor([[1, 2, 3], [4, 5, 6]]))
 
-    assert model_position is not second_model.qk_positional_embedding
-    assert (
-        model_position.scale.data_ptr()
-        != second_model.qk_positional_embedding.scale.data_ptr()
-    )
+    assert model_position is not second_position
+    assert model_position.scale.data_ptr() != second_position.scale.data_ptr()
     assert model_position.prepare_calls == 1
     assert model_position.apply_qk_calls == 3
     assert torch.equal(
@@ -170,11 +169,63 @@ def test_qk_positional_embedding_prepares_once_and_applies_per_layer():
         block.attn.qk_positional_embedding is model_position for block in model.blocks
     )
     assert {key for key in model.state_dict() if key.endswith("scale")} == {
-        "qk_positional_embedding.scale",
         "blocks.0.attn.qk_positional_embedding.scale",
         "blocks.1.attn.qk_positional_embedding.scale",
         "blocks.2.attn.qk_positional_embedding.scale",
     }
+
+
+def test_transformer_supports_hybrid_rope_nope_and_dual_base_layers():
+    config = TransformerConfig(
+        embedding_dimension=8,
+        context_length=6,
+        attention_config=AttentionConfig.build_configs(
+            {
+                "num_heads": 2,
+                "qk_positional_embedding": {"type": "RotaryPE", "base": 10_000.0},
+                "ratio": [2, 1, 1],
+                "layers": [
+                    {"type": "CausalMultiHeadAttention", "window_size": 3},
+                    {
+                        "type": "CausalMultiHeadAttention",
+                        "qk_positional_embedding": {"base": 1_000_000.0},
+                    },
+                    {
+                        "type": "CausalMultiHeadAttention",
+                        "qk_positional_embedding": None,
+                    },
+                ],
+            },
+            num_layers=4,
+            context_length=6,
+            embedding_dimension=8,
+        ),
+        ffn_config=FeedForwardConfig(
+            embedding_dimension=8,
+            intermediate_dimension=16,
+            ffn_type=FeedForward,
+        ),
+        vocab_size=10,
+        num_layers=4,
+    )
+    model = Transformer(config).eval()
+
+    local_rope = model.blocks[0].attn.qk_positional_embedding
+    global_rope = model.blocks[2].attn.qk_positional_embedding
+    assert local_rope is model.blocks[1].attn.qk_positional_embedding
+    assert local_rope is not global_rope
+    assert local_rope.base == 10_000.0
+    assert global_rope.base == 1_000_000.0
+    assert model.blocks[3].attn.qk_positional_embedding is None
+
+    input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
+    torch.compiler.reset()
+    with torch.no_grad():
+        expected, _, _ = model(input_ids)
+        compiled = torch.compile(model, backend="eager", fullgraph=True)
+        actual, _, _ = compiled(input_ids)
+
+    torch.testing.assert_close(actual, expected)
 
 
 def test_custom_attention_constructor_accepts_qk_positional_embedding():
@@ -300,11 +351,8 @@ def test_transformer_builds_self_contained_branch_configs():
 
     assert isinstance(block.attn, CausalMultiHeadAttention)
     assert isinstance(block.ffn, FeedForward)
-    assert config.attention_config.layers[0].context_length == config.context_length
-    assert (
-        config.attention_config.layers[0].embedding_dimension
-        == config.embedding_dimension
-    )
+    assert config.attention_config[0].context_length == config.context_length
+    assert config.attention_config[0].embedding_dimension == config.embedding_dimension
     assert config.ffn_config.embedding_dimension == config.embedding_dimension
     assert isinstance(block.attn_norm, torch.nn.LayerNorm)
     assert block.attn_norm.eps == 1e-4
@@ -370,7 +418,7 @@ def test_feed_forward_config_requires_type():
 def test_transformer_requires_one_attention_config_per_layer():
     with pytest.raises(
         ValueError,
-        match="one AttentionLayerConfig per layer",
+        match="one AttentionConfig per layer",
     ):
         TransformerConfig(
             embedding_dimension=8,
@@ -406,17 +454,15 @@ def test_example_configs_use_resolved_module_configs(
 ):
     config = TransformerConfig.from_yml(config_path)
 
-    assert len(config.attention_config.layers) == expected_layers
-    assert all(
-        layer.attention_type is not None for layer in config.attention_config.layers
-    )
+    assert len(config.attention_config) == expected_layers
+    assert all(layer.attention_type is not None for layer in config.attention_config)
     assert all(
         layer.context_length == config.context_length
-        for layer in config.attention_config.layers
+        for layer in config.attention_config
     )
     assert all(
         layer.embedding_dimension == config.embedding_dimension
-        for layer in config.attention_config.layers
+        for layer in config.attention_config
     )
     assert config.ffn_config.embedding_dimension == config.embedding_dimension
     assert config.ffn_config.ffn_type is not None
@@ -499,7 +545,7 @@ def test_transformer_reuses_explicit_masks_per_unique_attention_pattern(monkeypa
     config = TransformerConfig(
         embedding_dimension=8,
         context_length=6,
-        attention_config=AttentionConfig.build_config(
+        attention_config=AttentionConfig.build_configs(
             {
                 "num_heads": 2,
                 "ratio": [2, 1],

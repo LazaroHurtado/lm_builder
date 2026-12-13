@@ -4,7 +4,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lm_builder.attention import (
-    AttentionLayerConfig,
+    AttentionConfig,
     CausalMultiHeadAttention,
     GroupedQueryAttention,
 )
@@ -40,7 +40,7 @@ def test_scaled_dot_product_attention_dropout_respects_module_mode(monkeypatch):
         scaled_dot_product_attention,
     )
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=2,
@@ -74,7 +74,7 @@ def test_attention_uses_one_equivalent_qkv_projection(
     torch.manual_seed(17)
     embedding_dimension = 8
     attention = attention_type(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=embedding_dimension,
             num_heads=4,
@@ -122,7 +122,7 @@ def test_attention_uses_one_equivalent_qkv_projection(
 
 def test_attention_infers_head_dimension_from_embedding_dimension():
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -140,7 +140,7 @@ def test_attention_infers_head_dimension_from_embedding_dimension():
 
 
 def test_inferred_head_dimension_uses_embedding_to_head_ratio():
-    config = AttentionLayerConfig(
+    config = AttentionConfig(
         context_length=4,
         embedding_dimension=10,
         num_heads=4,
@@ -155,7 +155,7 @@ def test_inferred_head_dimension_uses_embedding_to_head_ratio():
 
 def test_explicit_head_dimension_sizes_fused_and_output_projections():
     attention = GroupedQueryAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -194,7 +194,7 @@ def test_attention_builds_independent_per_head_qk_norms(
     kv_heads,
 ):
     attention = attention_type(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -225,7 +225,7 @@ def test_attention_builds_independent_per_head_qk_norms(
 def test_qk_norm_runs_before_positional_embeddings_and_kv_repetition():
     positional_embedding = RecordingPositionalEmbedding()
     attention = GroupedQueryAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -254,7 +254,7 @@ def test_qk_norm_runs_before_positional_embeddings_and_kv_repetition():
 
 def test_qk_norm_adds_no_modules_or_parameters_when_disabled():
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -273,7 +273,7 @@ def test_qk_norm_adds_no_modules_or_parameters_when_disabled():
 def test_qk_norm_preserves_training_dtype_during_autocast():
     positional_embedding = RecordingPositionalEmbedding()
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -300,7 +300,7 @@ def test_qk_norm_preserves_training_dtype_during_autocast():
 @pytest.mark.parametrize("mask_shape", [(2, 3), (2, 5), (1, 4), (4,)])
 def test_attention_requires_mask_to_match_input_shape(mask_shape):
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=2,

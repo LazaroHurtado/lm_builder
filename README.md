@@ -67,11 +67,12 @@ does not require `ratio`. `TransformerConfig` injects the top-level
 `context_length` and `embedding_dimension` into every resolved attention config,
 and injects `embedding_dimension` into the feed-forward config. Loading this
 schema through `TransformerConfig.from_yml()` returns a `TransformerConfig` whose
-`attention_config` holds one `PositionalEmbeddingConfig` and an independent
-`AttentionLayerConfig` for every transformer layer. Positional embedding fields
-other than `type` are stored
-as constructor keyword arguments. `Transformer` uses that config to build one
-shared positional embedding instance for the model.
+`attention_config` holds an independent `AttentionConfig` for every
+transformer layer. Each layer inherits the top-level `qk_positional_embedding`
+(and can override fields or set `qk_positional_embedding: null` for NoPE
+layers). Positional embedding fields other than `type` are stored as constructor
+keyword arguments. `Transformer` builds one shared positional embedding instance
+per unique `(config, head_dim)` combination.
 
 `norm` configures residual-stream normalization before attention. Optional
 `qk_norm` builds independent query and key normalizers over each head's
@@ -80,13 +81,14 @@ GQA/MQA key-value head sharing. Values are not normalized. Omit
 `qk_norm` to preserve the original attention behavior and parameter layout.
 
 Q/K positional embeddings use a two-phase interface. `Transformer.forward()`
-calls `prepare()` once to create position data shared by the full layer stack.
-The configured embedding is bound to each attention module during construction,
-so layer `forward()` calls receive only that prepared position data. Each layer
-then calls `apply_qk()` to transform its own query and key tensors. RoPE therefore
-computes its cosines and sines once per model forward without storing mutable
-position tables. `RotaryPE` also supports built-in YaRN context scaling via
-`scaling_factor` (default `1.0`), with optional `original_context_length`
+calls `prepare()` once per unique positional embedding instance and shares the
+prepared position data across all layers using it. The configured embedding is
+bound to each attention module during construction, so layer `forward()` calls
+receive only that prepared position data. Each layer then calls `apply_qk()` to
+transform its own query and key tensors. RoPE therefore computes its cosines and
+sines once per unique RoPE configuration per model forward without storing
+mutable position tables. `RotaryPE` also supports built-in YaRN context scaling
+via `scaling_factor` (default `1.0`), with optional `original_context_length`
 (defaults to `context_length / scaling_factor`), `beta_slow`, `beta_fast`, and
 `attention_factor` overrides.
 

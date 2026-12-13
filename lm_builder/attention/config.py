@@ -35,30 +35,36 @@ def _merge_layer_config(shared_config, layer):
         raise ValueError("attention_config.layers.type is required.")
 
     layer = dict(layer)
-    merged_config = dict(shared_config)
-    for norm_name in ("norm", "qk_norm"):
-        if norm_name not in layer:
+    merged = dict(shared_config)
+    for key, allow_none in (
+        ("norm", False),
+        ("qk_norm", True),
+        ("qk_positional_embedding", True),
+    ):
+        if key not in layer:
             continue
 
-        layer_norm = layer.pop(norm_name)
-        if norm_name == "qk_norm" and layer_norm is None:
-            merged_config[norm_name] = None
+        override = layer.pop(key)
+        if allow_none and override is None:
+            merged[key] = None
             continue
 
-        shared_norm = shared_config.get(norm_name, {}) or {}
-        if not isinstance(shared_norm, dict) or not isinstance(layer_norm, dict):
-            raise TypeError(f"Attention {norm_name} overrides must be mappings.")
+        base = shared_config.get(key) or {}
+        if not isinstance(base, dict) or not isinstance(override, dict):
+            raise TypeError(f"Attention {key} overrides must be mappings.")
 
-        merged_norm = dict(shared_norm)
-        merged_norm.update(layer_norm)
-        merged_config[norm_name] = merged_norm
+        # Changing `type` replaces the nested config instead of inheriting stale kwargs.
+        if "type" in override and base.get("type") not in (None, override["type"]):
+            merged[key] = dict(override)
+        else:
+            merged[key] = {**base, **override}
 
-    merged_config.update(layer)
-    return merged_config
+    merged.update(layer)
+    return merged
 
 
 @dataclass
-class AttentionLayerConfig:
+class AttentionConfig:
     context_length: int
     embedding_dimension: int
     num_heads: int
@@ -70,24 +76,42 @@ class AttentionLayerConfig:
     resid_dropout: float = 0.0
     norm: NormalizerConfig = field(default_factory=NormalizerConfig)
     qk_norm: Optional[NormalizerConfig] = None
+    qk_positional_embedding: Optional[PositionalEmbeddingConfig] = None
     head_dim: Optional[int] = None
 
     def __post_init__(self):
         if self.window_size is not None and not is_positive_integer(self.window_size):
             raise ValueError("window_size must be a positive integer or None.")
+        if self.qk_positional_embedding is not None and not isinstance(
+            self.qk_positional_embedding, PositionalEmbeddingConfig
+        ):
+            raise TypeError(
+                "qk_positional_embedding must be a PositionalEmbeddingConfig."
+            )
 
         if self.head_dim is None:
             self.head_dim = self.embedding_dimension // self.num_heads
 
-    def clone(self) -> AttentionLayerConfig:
+    @property
+    def qk_positional_embedding_key(self):
+        if self.qk_positional_embedding is None:
+            return None
+        return self.qk_positional_embedding.cache_key(self.head_dim)
+
+    def clone(self) -> AttentionConfig:
         return replace(
             self,
             norm=self.norm.clone(),
             qk_norm=None if self.qk_norm is None else self.qk_norm.clone(),
+            qk_positional_embedding=(
+                None
+                if self.qk_positional_embedding is None
+                else self.qk_positional_embedding.clone()
+            ),
         )
 
     @staticmethod
-    def build_config(config: dict) -> AttentionLayerConfig:
+    def build_config(config: dict) -> AttentionConfig:
         if not isinstance(config, dict):
             raise TypeError("Attention layer config must be a mapping.")
         config = dict(config)
@@ -108,45 +132,23 @@ class AttentionLayerConfig:
         config["norm"] = NormalizerConfig.build_config(config.get("norm"))
         if config.get("qk_norm") is not None:
             config["qk_norm"] = NormalizerConfig.build_config(config["qk_norm"])
+        if config.get("qk_positional_embedding") is not None:
+            config["qk_positional_embedding"] = PositionalEmbeddingConfig.build_config(
+                config["qk_positional_embedding"]
+            )
 
-        valid_fields = {
-            config_field.name for config_field in fields(AttentionLayerConfig)
-        }
+        valid_fields = {config_field.name for config_field in fields(AttentionConfig)}
         config = {key: value for key, value in config.items() if key in valid_fields}
 
-        return AttentionLayerConfig(**config)
-
-
-@dataclass
-class AttentionConfig:
-    qk_positional_embedding: Optional[PositionalEmbeddingConfig]
-    layers: List[AttentionLayerConfig]
-
-    def __post_init__(self):
-        if self.qk_positional_embedding is None:
-            return
-        if not isinstance(
-            self.qk_positional_embedding,
-            PositionalEmbeddingConfig,
-        ):
-            raise TypeError(
-                "qk_positional_embedding must be a PositionalEmbeddingConfig."
-            )
-
-        head_dims = {layer.head_dim for layer in self.layers}
-        if len(head_dims) != 1:
-            raise ValueError(
-                "All attention layers must use the same head dimension when "
-                "qk_positional_embedding is configured."
-            )
+        return AttentionConfig(**config)
 
     @staticmethod
-    def build_config(
+    def build_configs(
         config: dict,
         num_layers: int,
         context_length: int,
         embedding_dimension: int,
-    ) -> AttentionConfig:
+    ) -> List[AttentionConfig]:
         if not isinstance(config, dict):
             raise TypeError("attention_config must be a mapping.")
         if not is_positive_integer(num_layers):
@@ -158,23 +160,17 @@ class AttentionConfig:
             raise ValueError("attention_config.layers must be a non-empty list.")
         ratio = _resolve_ratio(layers, config.get("ratio"))
 
-        qk_positional_embedding_config = None
-        if config.get("qk_positional_embedding") is not None:
-            qk_positional_embedding_config = PositionalEmbeddingConfig.build_config(
-                config.get("qk_positional_embedding")
-            )
-
         shared_config = {
             key: value
             for key, value in config.items()
-            if key not in {"layers", "qk_positional_embedding", "ratio"}
+            if key not in {"layers", "ratio"}
         }
         resolved_layers = []
         for layer in layers:
             layer_config = _merge_layer_config(shared_config, layer)
             layer_config["context_length"] = context_length
             layer_config["embedding_dimension"] = embedding_dimension
-            resolved_layers.append(AttentionLayerConfig.build_config(layer_config))
+            resolved_layers.append(AttentionConfig.build_config(layer_config))
 
         pattern = [
             layer
@@ -186,11 +182,7 @@ class AttentionConfig:
                 "num_layers must be divisible by the sum of attention_config.ratio."
             )
 
-        resolved_layers = [
+        return [
             pattern[layer_index % len(pattern)].clone()
             for layer_index in range(num_layers)
         ]
-        return AttentionConfig(
-            qk_positional_embedding=qk_positional_embedding_config,
-            layers=resolved_layers,
-        )

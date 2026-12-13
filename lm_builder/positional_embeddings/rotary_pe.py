@@ -75,7 +75,7 @@ class RotaryPE:
 
         dims = torch.arange(self.embedding_dim // 2, device="cpu", dtype=torch.float32)
         ramp = ((dims - low) / max(high - low, 1e-3)).clamp(0.0, 1.0)
-        
+
         return torch.lerp(inv_freq, inv_freq / self.scaling_factor, ramp)
 
     @torch.no_grad()

@@ -1,4 +1,4 @@
 from .causal_attention import CausalMultiHeadAttention
-from .config import AttentionConfig, AttentionLayerConfig
+from .config import AttentionConfig
 from .grouped_query_attention import GroupedQueryAttention
 from .multi_head_attention import MultiHeadAttention

@@ -3,7 +3,7 @@ import torch
 from torch.nn import functional as F
 
 from lm_builder.attention import (
-    AttentionLayerConfig,
+    AttentionConfig,
     CausalMultiHeadAttention,
     GroupedQueryAttention,
     MultiHeadAttention,
@@ -20,7 +20,7 @@ from lm_builder.attention import (
 )
 def test_causal_attention_builds_windowed_mask(attention_type, kv_heads):
     attention = attention_type(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=5,
             embedding_dimension=8,
             num_heads=4,
@@ -51,7 +51,7 @@ def test_causal_attention_builds_windowed_mask(attention_type, kv_heads):
 
 def test_causal_attention_without_window_builds_full_triangle():
     attention = GroupedQueryAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -72,7 +72,7 @@ def test_causal_attention_without_window_builds_full_triangle():
 
 def test_windowed_attention_uses_only_the_current_window():
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=1,
             num_heads=1,
@@ -106,7 +106,7 @@ def test_attention_config_rejects_invalid_window_size(window_size):
         ValueError,
         match="window_size must be a positive integer or None",
     ):
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=2,
@@ -117,7 +117,7 @@ def test_attention_config_rejects_invalid_window_size(window_size):
 
 def test_attention_does_not_register_context_sized_mask():
     attention = CausalMultiHeadAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=32_768,
             embedding_dimension=8,
             num_heads=2,
@@ -137,7 +137,7 @@ def test_noncausal_attention_cannot_enable_window_support_directly():
         match="NonCausalWindowAttention does not support window_size",
     ):
         NonCausalWindowAttention(
-            AttentionLayerConfig(
+            AttentionConfig(
                 context_length=4,
                 embedding_dimension=8,
                 num_heads=2,

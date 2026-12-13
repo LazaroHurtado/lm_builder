@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .causal_attention import CausalMultiHeadAttention
-from .config import AttentionLayerConfig
+from .config import AttentionConfig
 
 
 class GroupedQueryAttention(CausalMultiHeadAttention):
@@ -10,5 +10,5 @@ class GroupedQueryAttention(CausalMultiHeadAttention):
     # key/value head is shared by 2 query heads. kv_heads=1 shares a single
     # key/value head across every query head, which is multi-query attention.
 
-    def _get_num_kv_heads(self, config: AttentionLayerConfig):
+    def _get_num_kv_heads(self, config: AttentionConfig):
         return config.kv_heads

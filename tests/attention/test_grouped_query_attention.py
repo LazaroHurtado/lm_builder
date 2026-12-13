@@ -2,14 +2,14 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from lm_builder.attention import AttentionLayerConfig, GroupedQueryAttention
+from lm_builder.attention import AttentionConfig, GroupedQueryAttention
 
 
 @pytest.mark.parametrize("kv_heads", [1, 2])
 def test_grouped_query_attention_shares_key_value_heads(kv_heads):
     torch.manual_seed(0)
     attention = GroupedQueryAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,
@@ -45,7 +45,7 @@ def test_grouped_query_attention_shares_key_value_heads(kv_heads):
 
 def test_grouped_query_attention_uses_explicit_head_dimension():
     attention = GroupedQueryAttention(
-        AttentionLayerConfig(
+        AttentionConfig(
             context_length=4,
             embedding_dimension=8,
             num_heads=4,

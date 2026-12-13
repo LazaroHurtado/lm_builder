@@ -2,7 +2,6 @@ import torch
 
 from lm_builder.attention import (
     AttentionConfig,
-    AttentionLayerConfig,
     CausalMultiHeadAttention,
 )
 from lm_builder.ffn import FeedForward, FeedForwardConfig
@@ -19,17 +18,14 @@ def build_transformer(positional_embedding):
         TransformerConfig(
             embedding_dimension=EMBEDDING_DIM,
             context_length=CONTEXT_LENGTH,
-            attention_config=AttentionConfig(
-                qk_positional_embedding=None,
-                layers=[
-                    AttentionLayerConfig(
-                        context_length=CONTEXT_LENGTH,
-                        embedding_dimension=EMBEDDING_DIM,
-                        num_heads=2,
-                        attention_type=CausalMultiHeadAttention,
-                    )
-                ],
-            ),
+            attention_config=[
+                AttentionConfig(
+                    context_length=CONTEXT_LENGTH,
+                    embedding_dimension=EMBEDDING_DIM,
+                    num_heads=2,
+                    attention_type=CausalMultiHeadAttention,
+                )
+            ],
             ffn_config=FeedForwardConfig(
                 embedding_dimension=EMBEDDING_DIM,
                 intermediate_dimension=12,
