@@ -1,7 +1,7 @@
 context_length: 40960
 embedding_dimension: 1024
-bias: false
-dropout: 0.0
+lm_head_bias: false
+embedding_dropout: 0.0
 tie_word_embeddings: true
 vocab_size: 151936
 norm:
@@ -23,7 +23,7 @@ stages:
       qk_norm:
         type: RMSNorm
         eps: 1.0e-6
-      layers:
+      pattern:
         - type: GroupedQueryAttention
           kv_heads: 8
     ffn_config:

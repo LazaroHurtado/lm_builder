@@ -2,7 +2,7 @@ context_length: 1024
 vocab_size: 50257
 
 embedding_dimension: 768
-dropout: 0.1
+embedding_dropout: 0.1
 norm:
   type: LayerNorm
   bias: true
@@ -19,7 +19,7 @@ stages:
       norm:
         type: LayerNorm
         bias: true
-      layers:
+      pattern:
         - type: CausalMultiHeadAttention
     ffn_config:
       type: MixtureOfExperts

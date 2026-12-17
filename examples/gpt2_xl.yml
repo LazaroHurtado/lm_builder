@@ -4,8 +4,8 @@ positional_embedding: LearnablePE
 norm:
   type: LayerNorm
   bias: true
-bias: false
-dropout: 0.1
+lm_head_bias: false
+embedding_dropout: 0.1
 tie_word_embeddings: true
 vocab_size: 50257
 
@@ -19,7 +19,7 @@ stages:
       norm:
         type: LayerNorm
         bias: true
-      layers:
+      pattern:
         - type: CausalMultiHeadAttention
     ffn_config:
       type: ClassicFeedForward

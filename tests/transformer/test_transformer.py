@@ -186,7 +186,7 @@ def test_transformer_supports_hybrid_rope_nope_and_dual_base_layers():
                     "num_heads": 2,
                     "qk_positional_embedding": {"type": "RotaryPE", "base": 10_000.0},
                     "ratio": [2, 1, 1],
-                    "layers": [
+                    "pattern": [
                         {"type": "CausalMultiHeadAttention", "window_size": 3},
                         {
                             "type": "CausalMultiHeadAttention",
@@ -310,7 +310,7 @@ def test_transformer_builds_self_contained_branch_configs():
                             "eps": 1e-4,
                             "bias": False,
                         },
-                        "layers": [
+                        "pattern": [
                             {
                                 "type": "CausalMultiHeadAttention",
                                 "context_length": 1,
@@ -517,7 +517,7 @@ def test_transformer_reuses_explicit_masks_per_unique_attention_pattern(monkeypa
                 {
                     "num_heads": 2,
                     "ratio": [2, 1],
-                    "layers": [
+                    "pattern": [
                         {
                             "type": "GroupedQueryAttention",
                             "kv_heads": 1,
@@ -574,7 +574,7 @@ def test_block_applies_optional_sandwich_post_norms_and_compiles():
                         "num_heads": 2,
                         "norm": {"type": "RMSNorm"},
                         "post_norm": {"type": "RMSNorm", "eps": 1e-5},
-                        "layers": [{"type": "CausalMultiHeadAttention"}],
+                        "pattern": [{"type": "CausalMultiHeadAttention"}],
                     },
                     "ffn_config": {
                         "type": "FeedForward",

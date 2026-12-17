@@ -66,26 +66,28 @@ class Transformer(nn.Module):
         self.blocks = nn.ModuleList(blocks)
 
         self.injections = nn.ModuleDict()
-        for stage_idx, stage in enumerate(config.stages):
+        for stage_index, stage in enumerate(config.stages):
             if stage.injection is None:
                 continue
             stage_injection = stage.injection.build(self.embedding_dim)
-            self.injections[str(stage_idx)] = stage_injection
+            self.injections[str(stage_index)] = stage_injection
 
         self.wte = config.token_embedding(config.vocab_size, self.embedding_dim)
         self.wpe = (
             config.positional_embedding(
-                self.context_length, self.embedding_dim, config.inv_freq
+                self.context_length,
+                self.embedding_dim,
+                config.positional_embedding_base,
             )
             if config.positional_embedding is not None
             else None
         )
 
-        self.dropout = nn.Dropout(config.dropout)
+        self.embedding_dropout = nn.Dropout(config.embedding_dropout)
         self.norm = config.norm.build(self.embedding_dim)
 
         self.lm_head = nn.Linear(
-            self.embedding_dim, config.vocab_size, bias=config.bias
+            self.embedding_dim, config.vocab_size, bias=config.lm_head_bias
         )
 
         self.config = config
@@ -123,7 +125,7 @@ class Transformer(nn.Module):
             dtype=torch.long,
         ).expand(batch_size, -1)
 
-    def execute_stage(self, x, stage_index, attention_mask, block_inputs):
+    def execute_blocks(self, x, stage_index, attention_mask, block_inputs):
         routing_losses = []
 
         for block in self.blocks[self.config.stage_layers[stage_index]]:
@@ -158,10 +160,10 @@ class Transformer(nn.Module):
             if injection is not None:
                 x = injection(x, stage_input)
 
-            x, stage_routing_losses = self.execute_stage(
+            x, loop_routing_losses = self.execute_blocks(
                 x, stage_index, attention_mask, block_inputs
             )
-            routing_losses.extend(stage_routing_losses)
+            routing_losses.extend(loop_routing_losses)
 
         return x, routing_losses
 
@@ -195,7 +197,7 @@ class Transformer(nn.Module):
         x = self.wte(x)  # (B, T, C)
         if self.wpe is not None:
             x = self.wpe(x, position_ids=position_ids)
-        x = self.dropout(x)  # (B, T, C)
+        x = self.embedding_dropout(x)  # (B, T, C)
 
         block_inputs = BlockInputCache(x, attention_mask, position_ids)
 

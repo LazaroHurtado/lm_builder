@@ -49,7 +49,7 @@ stages:
         type: RotaryPE
       norm:
         type: RMSNorm
-      layers:
+      pattern:
         - type: CausalMultiHeadAttention
     ffn_config: &ffn
       type: FeedForward
@@ -94,10 +94,11 @@ averages every MoE call, so a looped MoE layer counts once per pass.
 ### Attention layer patterns
 
 Place attention implementations and their overrides in a stage's
-`attention_config.layers`.
+`attention_config.pattern`.
 Every non-container option on `attention_config` is inherited as a shared
-default, and every layer must declare its own `type`. A `ratio` is required when
-there is more than one entry; it contains one positive integer per entry:
+default, and every pattern entry must declare its own `type`. A `ratio` is
+required when there is more than one entry; it contains one positive integer per
+entry:
 
 ```yaml
 context_length: 16384
@@ -116,7 +117,7 @@ stages:
         type: RMSNorm
         eps: 1.0e-6
       ratio: [5, 2]
-      layers:
+      pattern:
         - type: GroupedQueryAttention
           kv_heads: 8
           window_size: 4096
@@ -171,8 +172,8 @@ tie_word_embeddings: true
 ```
 
 Both modules reference the same `Parameter`, so gradients and optimizer updates
-remain shared. The LM-head bias, when enabled, remains independent. The option
-defaults to `false`.
+remain shared. The LM-head bias (`lm_head_bias`), when enabled, remains
+independent. The option defaults to `false`.
 
 ### Mixture-of-experts feed-forward layers
 

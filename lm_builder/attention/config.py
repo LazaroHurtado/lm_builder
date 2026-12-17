@@ -10,31 +10,33 @@ from ..positional_embeddings import PositionalEmbeddingConfig
 from ..utils import is_positive_integer, module_has_attr
 
 
-def _resolve_ratio(layers, ratio):
+def _resolve_ratio(pattern, ratio):
     if ratio is None:
-        if len(layers) > 1:
-            raise ValueError("attention_config.ratio is required for multiple layers.")
+        if len(pattern) > 1:
+            raise ValueError(
+                "attention_config.ratio is required for multiple pattern entries."
+            )
         return [1]
 
     if (
         not isinstance(ratio, list)
-        or len(ratio) != len(layers)
+        or len(ratio) != len(pattern)
         or any(not is_positive_integer(count) for count in ratio)
     ):
         raise ValueError(
             "attention_config.ratio must contain one positive integer "
-            "for each layer."
+            "for each pattern entry."
         )
     return ratio
 
 
-def _merge_layer_config(shared_config, layer):
-    if not isinstance(layer, dict):
-        raise TypeError("Each attention layer must be a mapping.")
-    if "type" not in layer:
-        raise ValueError("attention_config.layers.type is required.")
+def _merge_layer_config(shared_config, entry):
+    if not isinstance(entry, dict):
+        raise TypeError("Each attention_config.pattern entry must be a mapping.")
+    if "type" not in entry:
+        raise ValueError("attention_config.pattern.type is required.")
 
-    layer = dict(layer)
+    entry = dict(entry)
     merged = dict(shared_config)
     for key, allow_none in (
         ("norm", False),
@@ -42,10 +44,10 @@ def _merge_layer_config(shared_config, layer):
         ("qk_norm", True),
         ("qk_positional_embedding", True),
     ):
-        if key not in layer:
+        if key not in entry:
             continue
 
-        override = layer.pop(key)
+        override = entry.pop(key)
         if allow_none and override is None:
             merged[key] = None
             continue
@@ -60,7 +62,7 @@ def _merge_layer_config(shared_config, layer):
         else:
             merged[key] = {**base, **override}
 
-    merged.update(layer)
+    merged.update(entry)
     return merged
 
 
@@ -160,34 +162,34 @@ class AttentionConfig:
             raise ValueError("num_layers must be a positive integer.")
 
         config = dict(config)
-        layers = config.get("layers")
-        if not isinstance(layers, list) or not layers:
-            raise ValueError("attention_config.layers must be a non-empty list.")
-        ratio = _resolve_ratio(layers, config.get("ratio"))
+        pattern = config.get("pattern")
+        if not isinstance(pattern, list) or not pattern:
+            raise ValueError("attention_config.pattern must be a non-empty list.")
+        ratio = _resolve_ratio(pattern, config.get("ratio"))
 
         shared_config = {
             key: value
             for key, value in config.items()
-            if key not in {"layers", "ratio"}
+            if key not in {"pattern", "ratio"}
         }
-        resolved_layers = []
-        for layer in layers:
-            layer_config = _merge_layer_config(shared_config, layer)
+        resolved_entries = []
+        for entry in pattern:
+            layer_config = _merge_layer_config(shared_config, entry)
             layer_config["context_length"] = context_length
             layer_config["embedding_dimension"] = embedding_dimension
-            resolved_layers.append(AttentionConfig.build_config(layer_config))
+            resolved_entries.append(AttentionConfig.build_config(layer_config))
 
-        pattern = [
+        period = [
             layer
-            for layer, layer_count in zip(resolved_layers, ratio)
+            for layer, layer_count in zip(resolved_entries, ratio)
             for _ in range(layer_count)
         ]
-        if num_layers % len(pattern) != 0:
+        if num_layers % len(period) != 0:
             raise ValueError(
                 "num_layers must be divisible by the sum of attention_config.ratio."
             )
 
         return [
-            pattern[layer_index % len(pattern)].clone()
+            period[layer_index % len(period)].clone()
             for layer_index in range(num_layers)
         ]

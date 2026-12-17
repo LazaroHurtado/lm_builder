@@ -12,7 +12,7 @@ stages:
       num_heads: 32
       norm:
         type: RMSNorm
-      layers:
+      pattern:
         - type: GroupedQueryAttention
           kv_heads: 32
     ffn_config:

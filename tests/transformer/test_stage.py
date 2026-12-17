@@ -10,7 +10,7 @@ from lm_builder.positional_embeddings import RotaryPE
 from lm_builder.transformer import Transformer, TransformerConfig
 from lm_builder.transformer.stage import resolve_num_loops
 
-ATTENTION = {"num_heads": 2, "layers": [{"type": "CausalMultiHeadAttention"}]}
+ATTENTION = {"num_heads": 2, "pattern": [{"type": "CausalMultiHeadAttention"}]}
 FFN = {"type": "FeedForward", "intermediate_dimension": 16}
 
 
@@ -66,7 +66,7 @@ stages:
     attention_config: &attention
       num_heads: 2
       qk_positional_embedding: {type: RotaryPE}
-      layers:
+      pattern:
         - type: CausalMultiHeadAttention
     ffn_config: &ffn
       type: FeedForward
@@ -78,7 +78,7 @@ stages:
     attention_config:
       <<: *attention
       ratio: [1, 1]
-      layers:
+      pattern:
         - {type: GroupedQueryAttention, kv_heads: 1, window_size: 4}
         - {type: CausalMultiHeadAttention}
     ffn_config:
@@ -156,7 +156,7 @@ stages:
                     attention_config={
                         "num_heads": 2,
                         "ratio": [1, 1],
-                        "layers": [
+                        "pattern": [
                             {"type": "CausalMultiHeadAttention"},
                             {"type": "CausalMultiHeadAttention"},
                         ],

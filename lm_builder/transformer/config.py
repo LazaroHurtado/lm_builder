@@ -27,9 +27,9 @@ class TransformerConfig:
     )
     token_embedding: Type[nn.Module] = nn.Embedding
     positional_embedding: Optional[Type] = None
-    inv_freq: float = 10_000.0
-    bias: bool = False
-    dropout: float = 0.0
+    positional_embedding_base: float = 10_000.0
+    lm_head_bias: bool = False
+    embedding_dropout: float = 0.0
     tie_word_embeddings: bool = False
     final_logit_softcapping: Optional[float] = None
 

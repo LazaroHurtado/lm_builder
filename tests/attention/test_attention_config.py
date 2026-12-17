@@ -23,7 +23,7 @@ def build_attention_configs(num_layers=1, **overrides):
             "eps": 1e-5,
             "bias": False,
         },
-        "layers": [
+        "pattern": [
             {
                 "type": "GroupedQueryAttention",
                 "kv_heads": 2,
@@ -43,7 +43,7 @@ def build_attention_configs(num_layers=1, **overrides):
 def build_causal_attention_configs(num_layers=1, **overrides):
     config = {
         "num_heads": 4,
-        "layers": [{"type": "CausalMultiHeadAttention"}],
+        "pattern": [{"type": "CausalMultiHeadAttention"}],
     }
     config.update(overrides)
     return AttentionConfig.build_configs(
@@ -58,7 +58,7 @@ def test_build_configs_resolves_shared_values_and_layer_overrides():
     configs = build_attention_configs(
         num_layers=3,
         ratio=[2, 1],
-        layers=[
+        pattern=[
             {
                 "type": "GroupedQueryAttention",
                 "num_heads": 2,
@@ -98,7 +98,7 @@ def test_build_configs_expands_ratio_into_isolated_layer_configs():
     configs = build_attention_configs(
         num_layers=6,
         ratio=[2, 1],
-        layers=[
+        pattern=[
             {
                 "type": "GroupedQueryAttention",
                 "kv_heads": 2,
@@ -136,7 +136,7 @@ def test_build_configs_merges_and_clones_qk_norm_config():
             "type": "RMSNorm",
             "eps": 1e-5,
         },
-        layers=[
+        pattern=[
             {
                 "type": "GroupedQueryAttention",
                 "kv_heads": 2,
@@ -156,7 +156,7 @@ def test_attention_layer_can_disable_shared_qk_norm():
         num_layers=2,
         qk_norm={"type": "RMSNorm"},
         ratio=[1, 1],
-        layers=[
+        pattern=[
             {
                 "type": "GroupedQueryAttention",
                 "kv_heads": 2,
@@ -177,7 +177,7 @@ def test_build_configs_merges_clones_and_disables_post_norm():
         num_layers=3,
         post_norm={"type": "RMSNorm", "eps": 1e-5},
         ratio=[2, 1],
-        layers=[
+        pattern=[
             {
                 "type": "GroupedQueryAttention",
                 "kv_heads": 2,
@@ -213,11 +213,11 @@ def test_single_attention_layer_does_not_require_ratio():
 def test_attention_layer_requires_its_own_type():
     with pytest.raises(
         ValueError,
-        match="attention_config.layers.type is required",
+        match="attention_config.pattern.type is required",
     ):
         build_attention_configs(
             type="CausalMultiHeadAttention",
-            layers=[
+            pattern=[
                 {
                     "kv_heads": 2,
                 }
@@ -234,10 +234,10 @@ def test_single_attention_layer_allows_ratio():
 def test_multiple_attention_layers_require_ratio():
     with pytest.raises(
         ValueError,
-        match="ratio is required for multiple layers",
+        match="ratio is required for multiple pattern entries",
     ):
         build_attention_configs(
-            layers=[
+            pattern=[
                 {"type": "GroupedQueryAttention", "kv_heads": 2},
                 {"type": "CausalMultiHeadAttention"},
             ]
@@ -258,11 +258,11 @@ def test_multiple_attention_layers_require_ratio():
 def test_ratio_requires_one_positive_integer_per_layer(ratio):
     with pytest.raises(
         ValueError,
-        match="ratio must contain one positive integer for each layer",
+        match="ratio must contain one positive integer for each pattern entry",
     ):
         build_attention_configs(
             ratio=ratio,
-            layers=[
+            pattern=[
                 {"type": "GroupedQueryAttention", "kv_heads": 2},
                 {"type": "CausalMultiHeadAttention"},
             ],
@@ -277,7 +277,7 @@ def test_ratio_sum_must_divide_num_layers():
         build_attention_configs(
             num_layers=4,
             ratio=[2, 1],
-            layers=[
+            pattern=[
                 {"type": "GroupedQueryAttention", "kv_heads": 2},
                 {"type": "CausalMultiHeadAttention"},
             ],
@@ -295,7 +295,7 @@ def test_nested_dimensions_are_ignored(field, expected):
     configs = build_attention_configs(
         **{
             field: 2,
-            "layers": [
+            "pattern": [
                 {
                     "type": "GroupedQueryAttention",
                     "kv_heads": 2,
@@ -312,7 +312,7 @@ def test_outer_attention_options_are_shared_defaults():
     configs = build_attention_configs(
         kv_heads=3,
         window_size=2,
-        layers=[{"type": "CausalMultiHeadAttention"}],
+        pattern=[{"type": "CausalMultiHeadAttention"}],
     )
 
     assert configs[0].kv_heads == 3
@@ -322,7 +322,7 @@ def test_outer_attention_options_are_shared_defaults():
 def test_unknown_attention_options_are_ignored():
     configs = build_attention_configs(
         unknown_shared_option=True,
-        layers=[
+        pattern=[
             {
                 "type": "GroupedQueryAttention",
                 "kv_heads": 2,
@@ -337,7 +337,7 @@ def test_unknown_attention_options_are_ignored():
 
 def test_noncausal_attention_rejects_window_size():
     config = build_attention_configs(
-        layers=[
+        pattern=[
             {
                 "type": "MultiHeadAttention",
                 "window_size": 4,
@@ -354,7 +354,7 @@ def test_noncausal_attention_rejects_window_size():
 
 def test_kv_heads_is_allowed_on_attention_types_that_do_not_use_it():
     configs = build_attention_configs(
-        layers=[
+        pattern=[
             {
                 "type": "CausalMultiHeadAttention",
                 "kv_heads": 2,
@@ -386,7 +386,7 @@ def test_noncausal_attention_cannot_opt_into_window_size():
 
 def test_attention_type_retains_torch_nn_fallback():
     configs = build_attention_configs(
-        layers=[
+        pattern=[
             {
                 "type": "Identity",
             }
@@ -426,7 +426,7 @@ def test_attention_layer_can_override_and_disable_shared_qk_positional_embedding
         num_layers=4,
         qk_positional_embedding={"type": "RotaryPE", "base": 10_000.0},
         ratio=[2, 1, 1],
-        layers=[
+        pattern=[
             {"type": "CausalMultiHeadAttention", "window_size": 4},
             {
                 "type": "CausalMultiHeadAttention",
@@ -451,7 +451,7 @@ def test_attention_layer_type_override_replaces_shared_nested_kwargs():
         num_layers=2,
         norm={"type": "LayerNorm", "bias": False, "eps": 1e-5},
         ratio=[1, 1],
-        layers=[
+        pattern=[
             {"type": "CausalMultiHeadAttention"},
             {"type": "CausalMultiHeadAttention", "norm": {"type": "RMSNorm"}},
         ],
@@ -468,7 +468,7 @@ def test_qk_positional_embedding_allows_mixed_head_dimensions():
         num_layers=2,
         qk_positional_embedding={"type": "RotaryPE"},
         ratio=[1, 1],
-        layers=[
+        pattern=[
             {"type": "CausalMultiHeadAttention", "head_dim": 4},
             {"type": "CausalMultiHeadAttention", "head_dim": 6},
         ],
@@ -490,7 +490,7 @@ embedding_dimension: 16
 attention_config:
   num_heads: 4
   ratio: [2, 1]
-  layers:
+  pattern:
     - type: GroupedQueryAttention
       kv_heads: 2
     - type: CausalMultiHeadAttention
@@ -523,7 +523,7 @@ context_length: 8
 embedding_dimension: 16
 attention_config:
   num_heads: 4
-  layers:
+  pattern:
     - type: GroupedQueryAttention
       kv_heads: 2
       head_dim: 6
