@@ -659,3 +659,75 @@ def test_block_omits_post_norm_parameters_when_disabled():
         "post_attn_norm" not in key and "post_ffn_norm" not in key
         for key in model.state_dict()
     )
+
+
+def test_final_logit_softcapping_bounds_logits_and_compiles():
+    torch.manual_seed(0)
+    uncapped = build_transformer()
+    capped = Transformer(
+        TransformerConfig(
+            embedding_dimension=8,
+            context_length=4,
+            attention_config=build_attention_configs(
+                context_length=4,
+                embedding_dimension=8,
+                num_heads=2,
+            ),
+            ffn_config=FeedForwardConfig(
+                embedding_dimension=8,
+                intermediate_dimension=16,
+                ffn_type=FeedForward,
+            ),
+            vocab_size=10,
+            num_layers=1,
+            final_logit_softcapping=3.0,
+        )
+    )
+    capped.load_state_dict(uncapped.state_dict())
+    with torch.no_grad():
+        uncapped.lm_head.weight.mul_(50.0)
+        capped.lm_head.weight.mul_(50.0)
+
+    input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
+    targets = torch.tensor([[2, 3, 4, 5], [6, 7, 8, 9]])
+
+    raw_logits, _, _ = uncapped(input_ids)
+    expected = torch.tanh(raw_logits / 3.0) * 3.0
+
+    torch.compiler.reset()
+    compiled = torch.compile(capped, backend="eager", fullgraph=True)
+    logits, loss, _ = compiled(input_ids, targets)
+    loss.backward()
+
+    torch.testing.assert_close(logits, expected)
+    assert logits.abs().max() <= 3.0
+    assert capped.lm_head.weight.grad.abs().sum() > 0
+
+    with torch.no_grad():
+        last_logits, _, _ = capped(input_ids, last_token_only=True)
+    torch.testing.assert_close(last_logits, expected[:, -1:, :])
+
+
+@pytest.mark.parametrize(
+    "cap",
+    [0, -1.0, True, float("inf"), float("nan"), "30.0"],
+)
+def test_final_logit_softcapping_rejects_invalid_values(cap):
+    with pytest.raises(ValueError, match="final_logit_softcapping"):
+        TransformerConfig(
+            embedding_dimension=8,
+            context_length=4,
+            attention_config=build_attention_configs(
+                context_length=4,
+                embedding_dimension=8,
+                num_heads=2,
+            ),
+            ffn_config=FeedForwardConfig(
+                embedding_dimension=8,
+                intermediate_dimension=16,
+                ffn_type=FeedForward,
+            ),
+            vocab_size=10,
+            num_layers=1,
+            final_logit_softcapping=cap,
+        )

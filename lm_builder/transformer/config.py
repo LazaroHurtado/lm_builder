@@ -6,7 +6,12 @@ from typing import List, Optional, Type
 from torch import nn
 
 from lm_builder import attention, ffn, normalizers, positional_embeddings
-from lm_builder.utils import is_positive_integer, load_yml, module_has_attr
+from lm_builder.utils import (
+    is_positive_integer,
+    is_positive_number,
+    load_yml,
+    module_has_attr,
+)
 
 
 @dataclass
@@ -26,6 +31,7 @@ class TransformerConfig:
     bias: bool = False
     dropout: float = 0.0
     tie_word_embeddings: bool = False
+    final_logit_softcapping: Optional[float] = None
 
     def __post_init__(self):
         if not is_positive_integer(self.embedding_dimension):
@@ -37,6 +43,12 @@ class TransformerConfig:
         if len(self.attention_config) != self.num_layers:
             raise ValueError(
                 "attention_config must contain one AttentionConfig per layer."
+            )
+        if self.final_logit_softcapping is not None and not is_positive_number(
+            self.final_logit_softcapping
+        ):
+            raise ValueError(
+                "final_logit_softcapping must be a positive finite number or None."
             )
 
     @staticmethod

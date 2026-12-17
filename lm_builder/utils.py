@@ -1,5 +1,6 @@
 from collections import OrderedDict
 from functools import reduce
+import math
 
 import torch
 import yaml
@@ -7,6 +8,15 @@ import yaml
 
 def is_positive_integer(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def is_positive_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
 
 
 def get_device():

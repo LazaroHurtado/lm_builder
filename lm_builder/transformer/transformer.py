@@ -12,6 +12,7 @@ class Transformer(nn.Module):
 
         self.embedding_dim = config.embedding_dimension
         self.context_length = config.context_length
+        self.final_logit_softcapping = config.final_logit_softcapping
 
         qk_embeddings = {}
         blocks = []
@@ -143,6 +144,11 @@ class Transformer(nn.Module):
         x = self.norm(x)
         # (B, T, C) -> (B, T, V), or (B, 1, V) when last_token_only=True.
         logits = self.lm_head(x)
+        if self.final_logit_softcapping is not None:
+            logits = (
+                torch.tanh(logits / self.final_logit_softcapping)
+                * self.final_logit_softcapping
+            )
 
         cross_entropy_loss = None
         if targets is not None:
