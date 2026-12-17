@@ -13,15 +13,15 @@ from lm_builder.utils import (
     module_has_attr,
 )
 
+from .stage import StageConfig
+
 
 @dataclass
 class TransformerConfig:
     embedding_dimension: int
     context_length: int
-    attention_config: List[attention.AttentionConfig]
-    ffn_config: ffn.FeedForwardConfig
+    stages: List[StageConfig]
     vocab_size: int
-    num_layers: int
     norm: normalizers.NormalizerConfig = field(
         default_factory=normalizers.NormalizerConfig
     )
@@ -38,18 +38,35 @@ class TransformerConfig:
             raise ValueError("embedding_dimension must be a positive integer.")
         if not is_positive_integer(self.context_length):
             raise ValueError("context_length must be a positive integer.")
-        if not is_positive_integer(self.num_layers):
-            raise ValueError("num_layers must be a positive integer.")
-        if len(self.attention_config) != self.num_layers:
-            raise ValueError(
-                "attention_config must contain one AttentionConfig per layer."
-            )
+        if not self.stages:
+            raise ValueError("stages must contain at least one StageConfig.")
         if self.final_logit_softcapping is not None and not is_positive_number(
             self.final_logit_softcapping
         ):
             raise ValueError(
                 "final_logit_softcapping must be a positive finite number or None."
             )
+
+    # Per-layer views across all stages, in layer order.
+    @property
+    def attention_config(self) -> List[attention.AttentionConfig]:
+        return [layer for stage in self.stages for layer in stage.attention_config]
+
+    @property
+    def ffn_config(self) -> List[ffn.FeedForwardConfig]:
+        return [
+            stage.ffn_config for stage in self.stages for _ in range(stage.num_layers)
+        ]
+
+    # Each stage's slice of the per-layer views.
+    @property
+    def stage_layers(self) -> List[slice]:
+        layers = []
+        first_layer = 0
+        for stage in self.stages:
+            layers.append(slice(first_layer, first_layer + stage.num_layers))
+            first_layer += stage.num_layers
+        return layers
 
     @staticmethod
     def from_yml(file: str) -> TransformerConfig:
@@ -64,14 +81,9 @@ class TransformerConfig:
         )
         config = module_has_attr(config, "token_embedding", nn)
 
-        config["attention_config"] = attention.AttentionConfig.build_configs(
-            config["attention_config"],
-            config["num_layers"],
+        config["stages"] = StageConfig.build_configs(
+            config.get("stages"),
             config["context_length"],
-            config["embedding_dimension"],
-        )
-        config["ffn_config"] = ffn.FeedForwardConfig.build_config(
-            config["ffn_config"],
             config["embedding_dimension"],
         )
         config["norm"] = normalizers.NormalizerConfig.build_config(config.get("norm"))

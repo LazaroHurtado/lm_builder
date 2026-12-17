@@ -10,7 +10,7 @@ from lm_builder.attention import (
     CausalMultiHeadAttention,
 )
 from lm_builder.ffn import FeedForwardConfig, MixtureOfExperts
-from lm_builder.transformer import Transformer, TransformerConfig
+from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
@@ -44,23 +44,26 @@ def build_moe_transformer(top_k=1):
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=[
-                AttentionConfig(
-                    context_length=4,
-                    embedding_dimension=8,
-                    num_heads=2,
-                    attention_type=CausalMultiHeadAttention,
+            stages=[
+                StageConfig(
+                    attention_config=[
+                        AttentionConfig(
+                            context_length=4,
+                            embedding_dimension=8,
+                            num_heads=2,
+                            attention_type=CausalMultiHeadAttention,
+                        )
+                    ],
+                    ffn_config=FeedForwardConfig(
+                        embedding_dimension=8,
+                        intermediate_dimension=16,
+                        ffn_type=MixtureOfExperts,
+                        num_experts=4,
+                        top_k=top_k,
+                    ),
                 )
             ],
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=MixtureOfExperts,
-                num_experts=4,
-                top_k=top_k,
-            ),
             vocab_size=16,
-            num_layers=1,
         )
     )
 

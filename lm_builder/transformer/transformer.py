@@ -4,6 +4,37 @@ from torch.nn import functional as F
 
 from .block import Block
 from .config import TransformerConfig
+from .stage import resolve_num_loops
+
+
+class BlockInputCache:
+    def __init__(self, x, attention_mask, position_ids):
+        self._x = x
+
+        self._attention_mask = attention_mask
+        self._position_ids = position_ids
+
+        self._qk_position_data = {}
+        self._sdpa_masks = {}
+
+    def get(self, attention):
+        mask_key = (attention.is_causal, attention.window_size)
+        if mask_key not in self._sdpa_masks:
+            self._sdpa_masks[mask_key] = attention.prepare_attention_mask(
+                self._attention_mask,
+                self._x.shape[:2],
+                self._x.device,
+            )
+
+        pe = attention.qk_positional_embedding
+        if pe is None:
+            return None, self._sdpa_masks[mask_key]
+
+        # Keyed by identity, since Transformer builds one embedding per unique config.
+        pe_key = id(pe)
+        if pe_key not in self._qk_position_data:
+            self._qk_position_data[pe_key] = pe.prepare(self._x, self._position_ids)
+        return self._qk_position_data[pe_key], self._sdpa_masks[mask_key]
 
 
 class Transformer(nn.Module):
@@ -16,7 +47,9 @@ class Transformer(nn.Module):
 
         qk_embeddings = {}
         blocks = []
-        for attention_config in config.attention_config:
+        for attention_config, ffn_config in zip(
+            config.attention_config, config.ffn_config
+        ):
             pe_key = attention_config.qk_positional_embedding_key
             if pe_key is not None and pe_key not in qk_embeddings:
                 qk_embeddings[pe_key] = attention_config.qk_positional_embedding.build(
@@ -26,10 +59,18 @@ class Transformer(nn.Module):
             blocks.append(
                 Block(
                     attention_config=attention_config,
-                    ffn_config=config.ffn_config.clone(),
+                    ffn_config=ffn_config.clone(),
                     qk_positional_embedding=qk_embeddings.get(pe_key),
                 )
             )
+        self.blocks = nn.ModuleList(blocks)
+
+        self.injections = nn.ModuleDict()
+        for stage_idx, stage in enumerate(config.stages):
+            if stage.injection is None:
+                continue
+            stage_injection = stage.injection.build(self.embedding_dim)
+            self.injections[str(stage_idx)] = stage_injection
 
         self.wte = config.token_embedding(config.vocab_size, self.embedding_dim)
         self.wpe = (
@@ -39,7 +80,7 @@ class Transformer(nn.Module):
             if config.positional_embedding is not None
             else None
         )
-        self.blocks = nn.ModuleList(blocks)
+
         self.dropout = nn.Dropout(config.dropout)
         self.norm = config.norm.build(self.embedding_dim)
 
@@ -82,6 +123,48 @@ class Transformer(nn.Module):
             dtype=torch.long,
         ).expand(batch_size, -1)
 
+    def execute_stage(self, x, stage_index, attention_mask, block_inputs):
+        routing_losses = []
+
+        for block in self.blocks[self.config.stage_layers[stage_index]]:
+            qk_position_data, sdpa_mask = block_inputs.get(block.attn)
+            x, routing_loss = block(
+                x,
+                attention_mask=attention_mask,
+                qk_position_data=qk_position_data,
+                sdpa_mask=sdpa_mask,
+            )
+            if routing_loss is not None:
+                routing_losses.append(routing_loss)
+
+        return x, routing_losses
+
+    def loop_blocks(  # pylint: disable=too-many-arguments
+        self, x, stage_index, attention_mask, block_inputs, *, num_loops=1
+    ):
+        stage = self.config.stages[stage_index]
+
+        injection_key = str(stage_index)
+        injection = (
+            self.injections[injection_key] if injection_key in self.injections else None
+        )
+
+        routing_losses = []
+        stage_input = x
+        for loop in range(num_loops):
+            if loop > 0 and stage.norm_between_loops:
+                x = self.norm(x)
+
+            if injection is not None:
+                x = injection(x, stage_input)
+
+            x, stage_routing_losses = self.execute_stage(
+                x, stage_index, attention_mask, block_inputs
+            )
+            routing_losses.extend(stage_routing_losses)
+
+        return x, routing_losses
+
     def forward(  # pylint: disable=too-many-locals,too-many-arguments
         self,
         x,
@@ -89,6 +172,8 @@ class Transformer(nn.Module):
         attention_mask=None,
         position_ids=None,
         last_token_only=False,
+        *,
+        num_loops=None,
     ):
         B, T = x.size()  # pylint: disable=invalid-name
         assert T <= self.context_length
@@ -110,34 +195,17 @@ class Transformer(nn.Module):
         x = self.wte(x)  # (B, T, C)
         if self.wpe is not None:
             x = self.wpe(x, position_ids=position_ids)
-
         x = self.dropout(x)  # (B, T, C)
 
-        qk_position_data = {}
-        sdpa_masks = {}
+        block_inputs = BlockInputCache(x, attention_mask, position_ids)
+
         routing_losses = []
-        for block, attention_config in zip(self.blocks, self.config.attention_config):
-            pe = block.attn.qk_positional_embedding
-            pe_key = attention_config.qk_positional_embedding_key
-            if pe is not None and pe_key not in qk_position_data:
-                qk_position_data[pe_key] = pe.prepare(x, position_ids)
-
-            mask_key = (block.attn.is_causal, block.attn.window_size)
-            if mask_key not in sdpa_masks:
-                sdpa_masks[mask_key] = block.attn.prepare_attention_mask(
-                    attention_mask,
-                    (B, T),
-                    x.device,
-                )
-
-            x, routing_loss = block(
-                x,
-                attention_mask=attention_mask,
-                qk_position_data=qk_position_data.get(pe_key),
-                sdpa_mask=sdpa_masks[mask_key],
+        stage_loops = resolve_num_loops(self.config.stages, num_loops)
+        for stage_index, loops in enumerate(stage_loops):
+            x, stage_losses = self.loop_blocks(
+                x, stage_index, attention_mask, block_inputs, num_loops=loops
             )
-            if routing_loss is not None:
-                routing_losses.append(routing_loss)
+            routing_losses += stage_losses
 
         if last_token_only:
             x = x[:, -1:, :]

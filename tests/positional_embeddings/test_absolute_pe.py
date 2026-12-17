@@ -6,7 +6,7 @@ from lm_builder.attention import (
 )
 from lm_builder.ffn import FeedForward, FeedForwardConfig
 from lm_builder.positional_embeddings import AbsolutePE, LearnablePE
-from lm_builder.transformer import Transformer, TransformerConfig
+from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
 
 CONTEXT_LENGTH = 8
 EMBEDDING_DIM = 6
@@ -18,21 +18,24 @@ def build_transformer(positional_embedding):
         TransformerConfig(
             embedding_dimension=EMBEDDING_DIM,
             context_length=CONTEXT_LENGTH,
-            attention_config=[
-                AttentionConfig(
-                    context_length=CONTEXT_LENGTH,
-                    embedding_dimension=EMBEDDING_DIM,
-                    num_heads=2,
-                    attention_type=CausalMultiHeadAttention,
+            stages=[
+                StageConfig(
+                    attention_config=[
+                        AttentionConfig(
+                            context_length=CONTEXT_LENGTH,
+                            embedding_dimension=EMBEDDING_DIM,
+                            num_heads=2,
+                            attention_type=CausalMultiHeadAttention,
+                        )
+                    ],
+                    ffn_config=FeedForwardConfig(
+                        embedding_dimension=EMBEDDING_DIM,
+                        intermediate_dimension=12,
+                        ffn_type=FeedForward,
+                    ),
                 )
             ],
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=EMBEDDING_DIM,
-                intermediate_dimension=12,
-                ffn_type=FeedForward,
-            ),
             vocab_size=10,
-            num_layers=1,
             positional_embedding=positional_embedding,
         )
     )

@@ -31,9 +31,70 @@ pipeline = TextGenerationPipeline(model, tokenizer)
 output = pipeline.prompt("Hello", max_new_tokens=20, temperature=0)
 ```
 
+### Stages and looped blocks
+
+A model is a list of `stages`. Each stage is a run of consecutive transformer
+layers with its own `attention_config` and `ffn_config`, and can repeat those
+layers with shared weights:
+
+```yaml
+context_length: 4096
+embedding_dimension: 1024
+vocab_size: 50257
+stages:
+  - num_layers: 2                     # prelude
+    attention_config: &attention
+      num_heads: 16
+      qk_positional_embedding:
+        type: RotaryPE
+      norm:
+        type: RMSNorm
+      layers:
+        - type: CausalMultiHeadAttention
+    ffn_config: &ffn
+      type: FeedForward
+      intermediate_dimension: 4096
+      activation_fn: SiLU
+      norm:
+        type: RMSNorm
+  - num_layers: 8                     # looped core
+    num_loops: 4
+    injection:
+      type: LerpInjection
+      init: 0.5
+    attention_config: *attention
+    ffn_config:
+      <<: *ffn
+      type: MixtureOfExperts
+      num_experts: 8
+      top_k: 2
+  - num_layers: 2                     # coda
+    attention_config: *attention
+    ffn_config: *ffn
+```
+
+This stores 12 layers and runs 2 + 8 × 4 + 2 = 36 per forward pass. Share
+settings between stages with YAML anchors (`&`), aliases (`*`), and merge keys
+(`<<`). A merge key replaces nested mappings instead of merging them.
+
+A stage runs its layers `num_loops` times (default `1`). Before every pass, the
+optional `injection` mixes the stage's input back into the running state:
+`LerpInjection` computes `w * stage_input + (1 - w) * state` with one learned
+`w = sigmoid(logit)` that starts at `init`. With `norm_between_loops: true`, the
+model's final `norm` is applied between passes. Looping adds no layers, so
+checkpoint keys stay `blocks.{i}`, plus `injections.{stage}.*` for injection
+parameters.
+
+Override the looped stage's count at runtime with
+`model(input_ids, num_loops=8)` or `pipeline.prompt(..., num_loops=8)`. This
+requires exactly one stage with `num_loops` greater than one. Under
+`torch.compile`, each distinct value compiles its own graph. MoE routing loss
+averages every MoE call, so a looped MoE layer counts once per pass.
+
 ### Attention layer patterns
 
-Place attention implementations and their overrides in `attention_config.layers`.
+Place attention implementations and their overrides in a stage's
+`attention_config.layers`.
 Every non-container option on `attention_config` is inherited as a shared
 default, and every layer must declare its own `type`. A `ratio` is required when
 there is more than one entry; it contains one positive integer per entry:
@@ -41,34 +102,37 @@ there is more than one entry; it contains one positive integer per entry:
 ```yaml
 context_length: 16384
 embedding_dimension: 4096
-attention_config:
-  qk_positional_embedding:
-    type: RotaryPE
-    base: 10000.0
-  num_heads: 32
-  norm:
-    type: RMSNorm
-    eps: 1.0e-5
-  qk_norm:
-    type: RMSNorm
-    eps: 1.0e-6
-  ratio: [5, 2]
-  layers:
-    - type: GroupedQueryAttention
-      kv_heads: 8
-      window_size: 4096
-    - type: CausalMultiHeadAttention
-      window_size: null
+stages:
+  - num_layers: 28
+    attention_config:
+      qk_positional_embedding:
+        type: RotaryPE
+        base: 10000.0
+      num_heads: 32
+      norm:
+        type: RMSNorm
+        eps: 1.0e-5
+      qk_norm:
+        type: RMSNorm
+        eps: 1.0e-6
+      ratio: [5, 2]
+      layers:
+        - type: GroupedQueryAttention
+          kv_heads: 8
+          window_size: 4096
+        - type: CausalMultiHeadAttention
+          window_size: null
 ```
 
 This repeats five windowed grouped-query layers followed by two full causal
-layers. `num_layers` must be divisible by the sum of `ratio`. A single entry
-does not require `ratio`. `TransformerConfig` injects the top-level
-`context_length` and `embedding_dimension` into every resolved attention config,
-and injects `embedding_dimension` into the feed-forward config. Loading this
-schema through `TransformerConfig.from_yml()` returns a `TransformerConfig` whose
+layers. The stage's `num_layers` must be divisible by the sum of `ratio`, and
+each stage resolves its own pattern. A single entry does not require `ratio`.
+`TransformerConfig` injects the top-level `context_length` and
+`embedding_dimension` into every resolved attention config, and injects
+`embedding_dimension` into every feed-forward config. Loading this schema
+through `TransformerConfig.from_yml()` returns a `TransformerConfig` whose
 `attention_config` holds an independent `AttentionConfig` for every
-transformer layer. Each layer inherits the top-level `qk_positional_embedding`
+transformer layer. Each layer inherits the stage's `qk_positional_embedding`
 (and can override fields or set `qk_positional_embedding: null` for NoPE
 layers). Positional embedding fields other than `type` are stored as constructor
 keyword arguments. `Transformer` builds one shared positional embedding instance
@@ -112,8 +176,8 @@ defaults to `false`.
 
 ### Mixture-of-experts feed-forward layers
 
-Select `MixtureOfExperts` as the feed-forward type and configure one or more
-experts per token:
+Select `MixtureOfExperts` as a stage's feed-forward type and configure one or
+more experts per token:
 
 ```yaml
 ffn_config:

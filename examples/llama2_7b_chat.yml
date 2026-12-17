@@ -1,21 +1,23 @@
 context_length: 512
 embedding_dimension: 4096
-attention_config:
-  qk_positional_embedding:
-    type: RotaryPE
-  num_heads: 32
-  norm:
-    type: RMSNorm
-  layers:
-    - type: GroupedQueryAttention
-      kv_heads: 32
-ffn_config:
-  type: FeedForward
-  intermediate_dimension: 11008
-  activation_fn: SiLU
-  norm:
-    type: RMSNorm
 norm:
   type: RMSNorm
 vocab_size: 32000
-num_layers: 32
+
+stages:
+  - num_layers: 32
+    attention_config:
+      qk_positional_embedding:
+        type: RotaryPE
+      num_heads: 32
+      norm:
+        type: RMSNorm
+      layers:
+        - type: GroupedQueryAttention
+          kv_heads: 32
+    ffn_config:
+      type: FeedForward
+      intermediate_dimension: 11008
+      activation_fn: SiLU
+      norm:
+        type: RMSNorm

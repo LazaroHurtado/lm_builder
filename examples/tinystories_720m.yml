@@ -2,34 +2,34 @@ context_length: 1024
 vocab_size: 50257
 
 embedding_dimension: 768
-num_layers: 17
 dropout: 0.1
 norm:
   type: LayerNorm
   bias: true
 
-attention_config:
-  qk_positional_embedding:
-    type: RotaryPE
-  num_heads: 12
-  attn_dropout: 0.1
-  resid_dropout: 0.1
-  bias: true
-  norm:
-    type: LayerNorm
-    bias: true
-  layers:
-    - type: CausalMultiHeadAttention
-
-ffn_config:
-  type: MixtureOfExperts
-  intermediate_dimension: 3072
-  num_experts: 4
-  top_k: 2
-  num_shared_experts: 1
-  dropout: 0.1
-  activation_fn: GELU
-  bias: true
-  norm:
-    type: LayerNorm
-    bias: true
+stages:
+  - num_layers: 17
+    attention_config:
+      qk_positional_embedding:
+        type: RotaryPE
+      num_heads: 12
+      attn_dropout: 0.1
+      resid_dropout: 0.1
+      bias: true
+      norm:
+        type: LayerNorm
+        bias: true
+      layers:
+        - type: CausalMultiHeadAttention
+    ffn_config:
+      type: MixtureOfExperts
+      intermediate_dimension: 3072
+      num_experts: 4
+      top_k: 2
+      num_shared_experts: 1
+      dropout: 0.1
+      activation_fn: GELU
+      bias: true
+      norm:
+        type: LayerNorm
+        bias: true

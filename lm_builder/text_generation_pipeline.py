@@ -55,6 +55,8 @@ class TextGenerationPipeline:
         temperature=1.0,
         attention_mask=None,
         eos_token_id=None,
+        *,
+        num_loops=None,
     ):
         if not temperature >= 0:
             raise ValueError("Temperature must be non-negative.")
@@ -102,6 +104,7 @@ class TextGenerationPipeline:
                 model_input,
                 attention_mask=model_attention_mask,
                 last_token_only=True,
+                num_loops=num_loops,
             )
             next_id = self._sample_next_token(
                 logits[:, -1, :], temperature, top_k, top_p

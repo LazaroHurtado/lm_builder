@@ -14,7 +14,7 @@ from lm_builder.positional_embeddings import (
     PositionalEmbeddingConfig,
     RotaryPE,
 )
-from lm_builder.transformer import Transformer, TransformerConfig
+from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
 
 
 class RecordingQKPositionalEmbedding(torch.nn.Module):
@@ -56,23 +56,32 @@ def build_attention_configs(
     ]
 
 
-def build_transformer(tie_word_embeddings=False):
-    return Transformer(
-        TransformerConfig(
-            embedding_dimension=8,
-            context_length=4,
-            attention_config=build_attention_configs(
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
+def build_stages(attention_config):
+    return [
+        StageConfig(
+            attention_config=attention_config,
             ffn_config=FeedForwardConfig(
                 embedding_dimension=8,
                 intermediate_dimension=16,
                 ffn_type=FeedForward,
             ),
+        )
+    ]
+
+
+def build_transformer(tie_word_embeddings=False):
+    return Transformer(
+        TransformerConfig(
+            embedding_dimension=8,
+            context_length=4,
+            stages=build_stages(
+                build_attention_configs(
+                    context_length=4,
+                    embedding_dimension=8,
+                    num_heads=2,
+                )
+            ),
             vocab_size=10,
-            num_layers=1,
             tie_word_embeddings=tie_word_embeddings,
         )
     )
@@ -83,18 +92,14 @@ def test_forward_computes_cross_entropy_per_token():
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=build_attention_configs(
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
+            stages=build_stages(
+                build_attention_configs(
+                    context_length=4,
+                    embedding_dimension=8,
+                    num_heads=2,
+                )
             ),
             vocab_size=10,
-            num_layers=1,
         )
     )
     input_ids = torch.tensor([[1, 2, 3], [4, 5, 6]])
@@ -132,20 +137,16 @@ def test_qk_positional_embedding_prepares_once_and_applies_per_layer():
     config = TransformerConfig(
         embedding_dimension=8,
         context_length=4,
-        attention_config=build_attention_configs(
-            num_layers=3,
-            qk_positional_embedding=positional_embedding_config,
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=2,
-        ),
-        ffn_config=FeedForwardConfig(
-            embedding_dimension=8,
-            intermediate_dimension=16,
-            ffn_type=FeedForward,
+        stages=build_stages(
+            build_attention_configs(
+                num_layers=3,
+                qk_positional_embedding=positional_embedding_config,
+                context_length=4,
+                embedding_dimension=8,
+                num_heads=2,
+            )
         ),
         vocab_size=10,
-        num_layers=3,
     )
     model = Transformer(config)
     second_model = Transformer(config)
@@ -179,34 +180,30 @@ def test_transformer_supports_hybrid_rope_nope_and_dual_base_layers():
     config = TransformerConfig(
         embedding_dimension=8,
         context_length=6,
-        attention_config=AttentionConfig.build_configs(
-            {
-                "num_heads": 2,
-                "qk_positional_embedding": {"type": "RotaryPE", "base": 10_000.0},
-                "ratio": [2, 1, 1],
-                "layers": [
-                    {"type": "CausalMultiHeadAttention", "window_size": 3},
-                    {
-                        "type": "CausalMultiHeadAttention",
-                        "qk_positional_embedding": {"base": 1_000_000.0},
-                    },
-                    {
-                        "type": "CausalMultiHeadAttention",
-                        "qk_positional_embedding": None,
-                    },
-                ],
-            },
-            num_layers=4,
-            context_length=6,
-            embedding_dimension=8,
-        ),
-        ffn_config=FeedForwardConfig(
-            embedding_dimension=8,
-            intermediate_dimension=16,
-            ffn_type=FeedForward,
+        stages=build_stages(
+            AttentionConfig.build_configs(
+                {
+                    "num_heads": 2,
+                    "qk_positional_embedding": {"type": "RotaryPE", "base": 10_000.0},
+                    "ratio": [2, 1, 1],
+                    "layers": [
+                        {"type": "CausalMultiHeadAttention", "window_size": 3},
+                        {
+                            "type": "CausalMultiHeadAttention",
+                            "qk_positional_embedding": {"base": 1_000_000.0},
+                        },
+                        {
+                            "type": "CausalMultiHeadAttention",
+                            "qk_positional_embedding": None,
+                        },
+                    ],
+                },
+                num_layers=4,
+                context_length=6,
+                embedding_dimension=8,
+            )
         ),
         vocab_size=10,
-        num_layers=4,
     )
     model = Transformer(config).eval()
 
@@ -240,19 +237,15 @@ def test_custom_attention_constructor_accepts_qk_positional_embedding():
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=build_attention_configs(
-                attention_type=CustomAttention,
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
+            stages=build_stages(
+                build_attention_configs(
+                    attention_type=CustomAttention,
+                    context_length=4,
+                    embedding_dimension=8,
+                    num_heads=2,
+                )
             ),
             vocab_size=10,
-            num_layers=1,
         )
     )
 
@@ -264,21 +257,17 @@ def test_masked_rotary_training_compiles_as_one_full_graph():
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=build_attention_configs(
-                qk_positional_embedding=PositionalEmbeddingConfig(
-                    positional_embedding_type=RotaryPE
-                ),
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
+            stages=build_stages(
+                build_attention_configs(
+                    qk_positional_embedding=PositionalEmbeddingConfig(
+                        positional_embedding_type=RotaryPE
+                    ),
+                    context_length=4,
+                    embedding_dimension=8,
+                    num_heads=2,
+                )
             ),
             vocab_size=10,
-            num_layers=1,
         )
     )
     input_ids = torch.tensor([[0, 1, 2, 3], [4, 5, 6, 0]])
@@ -309,39 +298,43 @@ def test_transformer_builds_self_contained_branch_configs():
         {
             "embedding_dimension": 8,
             "context_length": 4,
-            "attention_config": {
-                "context_length": 2,
-                "embedding_dimension": 4,
-                "num_heads": 2,
-                "norm": {
-                    "type": "LayerNorm",
-                    "eps": 1e-4,
-                    "bias": False,
-                },
-                "layers": [
-                    {
-                        "type": "CausalMultiHeadAttention",
-                        "context_length": 1,
-                        "embedding_dimension": 2,
-                    }
-                ],
-            },
-            "ffn_config": {
-                "type": "FeedForward",
-                "embedding_dimension": 16,
-                "intermediate_dimension": 16,
-                "norm": {
-                    "type": "RMSNorm",
-                    "eps": 2e-5,
-                },
-            },
+            "stages": [
+                {
+                    "num_layers": 1,
+                    "attention_config": {
+                        "context_length": 2,
+                        "embedding_dimension": 4,
+                        "num_heads": 2,
+                        "norm": {
+                            "type": "LayerNorm",
+                            "eps": 1e-4,
+                            "bias": False,
+                        },
+                        "layers": [
+                            {
+                                "type": "CausalMultiHeadAttention",
+                                "context_length": 1,
+                                "embedding_dimension": 2,
+                            }
+                        ],
+                    },
+                    "ffn_config": {
+                        "type": "FeedForward",
+                        "embedding_dimension": 16,
+                        "intermediate_dimension": 16,
+                        "norm": {
+                            "type": "RMSNorm",
+                            "eps": 2e-5,
+                        },
+                    },
+                }
+            ],
             "norm": {
                 "type": "LayerNorm",
                 "eps": 3e-5,
                 "bias": False,
             },
             "vocab_size": 10,
-            "num_layers": 1,
             "tie_word_embeddings": True,
         }
     )
@@ -353,7 +346,7 @@ def test_transformer_builds_self_contained_branch_configs():
     assert isinstance(block.ffn, FeedForward)
     assert config.attention_config[0].context_length == config.context_length
     assert config.attention_config[0].embedding_dimension == config.embedding_dimension
-    assert config.ffn_config.embedding_dimension == config.embedding_dimension
+    assert config.ffn_config[0].embedding_dimension == config.embedding_dimension
     assert isinstance(block.attn_norm, torch.nn.LayerNorm)
     assert block.attn_norm.eps == 1e-4
     assert isinstance(block.ffn_norm, RMSNorm)
@@ -415,29 +408,6 @@ def test_feed_forward_config_requires_type():
         )
 
 
-def test_transformer_requires_one_attention_config_per_layer():
-    with pytest.raises(
-        ValueError,
-        match="one AttentionConfig per layer",
-    ):
-        TransformerConfig(
-            embedding_dimension=8,
-            context_length=4,
-            attention_config=build_attention_configs(
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
-            ),
-            vocab_size=10,
-            num_layers=2,
-        )
-
-
 @pytest.mark.parametrize(
     ("config_path", "expected_layers", "expected_tied_embeddings"),
     [
@@ -464,8 +434,11 @@ def test_example_configs_use_resolved_module_configs(
         layer.embedding_dimension == config.embedding_dimension
         for layer in config.attention_config
     )
-    assert config.ffn_config.embedding_dimension == config.embedding_dimension
-    assert config.ffn_config.ffn_type is not None
+    assert all(
+        layer.embedding_dimension == config.embedding_dimension
+        for layer in config.ffn_config
+    )
+    assert all(layer.ffn_type is not None for layer in config.ffn_config)
     assert config.tie_word_embeddings is expected_tied_embeddings
 
 
@@ -487,14 +460,8 @@ def test_left_padding_does_not_change_content_logits(
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=attention_config,
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
-            ),
+            stages=build_stages(attention_config),
             vocab_size=10,
-            num_layers=1,
             positional_embedding=AbsolutePE if position_type == "absolute" else None,
         )
     ).eval()
@@ -545,30 +512,26 @@ def test_transformer_reuses_explicit_masks_per_unique_attention_pattern(monkeypa
     config = TransformerConfig(
         embedding_dimension=8,
         context_length=6,
-        attention_config=AttentionConfig.build_configs(
-            {
-                "num_heads": 2,
-                "ratio": [2, 1],
-                "layers": [
-                    {
-                        "type": "GroupedQueryAttention",
-                        "kv_heads": 1,
-                        "window_size": 3,
-                    },
-                    {"type": "CausalMultiHeadAttention"},
-                ],
-            },
-            num_layers=6,
-            context_length=6,
-            embedding_dimension=8,
-        ),
-        ffn_config=FeedForwardConfig(
-            embedding_dimension=8,
-            intermediate_dimension=16,
-            ffn_type=FeedForward,
+        stages=build_stages(
+            AttentionConfig.build_configs(
+                {
+                    "num_heads": 2,
+                    "ratio": [2, 1],
+                    "layers": [
+                        {
+                            "type": "GroupedQueryAttention",
+                            "kv_heads": 1,
+                            "window_size": 3,
+                        },
+                        {"type": "CausalMultiHeadAttention"},
+                    ],
+                },
+                num_layers=6,
+                context_length=6,
+                embedding_dimension=8,
+            )
         ),
         vocab_size=10,
-        num_layers=6,
     )
     model = Transformer(config).eval()
     input_ids = torch.tensor([[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]])
@@ -604,19 +567,23 @@ def test_block_applies_optional_sandwich_post_norms_and_compiles():
             "embedding_dimension": 8,
             "context_length": 4,
             "vocab_size": 10,
-            "num_layers": 1,
-            "attention_config": {
-                "num_heads": 2,
-                "norm": {"type": "RMSNorm"},
-                "post_norm": {"type": "RMSNorm", "eps": 1e-5},
-                "layers": [{"type": "CausalMultiHeadAttention"}],
-            },
-            "ffn_config": {
-                "type": "FeedForward",
-                "intermediate_dimension": 16,
-                "norm": {"type": "RMSNorm"},
-                "post_norm": {"type": "RMSNorm", "eps": 2e-5},
-            },
+            "stages": [
+                {
+                    "num_layers": 1,
+                    "attention_config": {
+                        "num_heads": 2,
+                        "norm": {"type": "RMSNorm"},
+                        "post_norm": {"type": "RMSNorm", "eps": 1e-5},
+                        "layers": [{"type": "CausalMultiHeadAttention"}],
+                    },
+                    "ffn_config": {
+                        "type": "FeedForward",
+                        "intermediate_dimension": 16,
+                        "norm": {"type": "RMSNorm"},
+                        "post_norm": {"type": "RMSNorm", "eps": 2e-5},
+                    },
+                }
+            ],
             "norm": {"type": "RMSNorm"},
         }
     )
@@ -668,18 +635,14 @@ def test_final_logit_softcapping_bounds_logits_and_compiles():
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=build_attention_configs(
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
+            stages=build_stages(
+                build_attention_configs(
+                    context_length=4,
+                    embedding_dimension=8,
+                    num_heads=2,
+                )
             ),
             vocab_size=10,
-            num_layers=1,
             final_logit_softcapping=3.0,
         )
     )
@@ -717,17 +680,13 @@ def test_final_logit_softcapping_rejects_invalid_values(cap):
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            attention_config=build_attention_configs(
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-            ),
-            ffn_config=FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=FeedForward,
+            stages=build_stages(
+                build_attention_configs(
+                    context_length=4,
+                    embedding_dimension=8,
+                    num_heads=2,
+                )
             ),
             vocab_size=10,
-            num_layers=1,
             final_logit_softcapping=cap,
         )

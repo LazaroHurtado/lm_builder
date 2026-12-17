@@ -19,33 +19,38 @@ from lm_builder.positional_embeddings import (
     PositionalEmbeddingConfig,
     RotaryPE,
 )
-from lm_builder.transformer import Transformer, TransformerConfig
+from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
 
 
 def build_config(context_length=4, position_type=None):
     return TransformerConfig(
         embedding_dimension=8,
         context_length=context_length,
-        attention_config=[
-            AttentionConfig(
-                context_length=context_length,
-                embedding_dimension=8,
-                num_heads=2,
-                attention_type=CausalMultiHeadAttention,
-                qk_positional_embedding=(
-                    PositionalEmbeddingConfig(positional_embedding_type=RotaryPE)
-                    if position_type is RotaryPE
-                    else None
+        stages=[
+            StageConfig(
+                attention_config=[
+                    AttentionConfig(
+                        context_length=context_length,
+                        embedding_dimension=8,
+                        num_heads=2,
+                        attention_type=CausalMultiHeadAttention,
+                        qk_positional_embedding=(
+                            PositionalEmbeddingConfig(
+                                positional_embedding_type=RotaryPE
+                            )
+                            if position_type is RotaryPE
+                            else None
+                        ),
+                    )
+                ],
+                ffn_config=FeedForwardConfig(
+                    embedding_dimension=8,
+                    intermediate_dimension=16,
+                    ffn_type=FeedForward,
                 ),
             )
         ],
-        ffn_config=FeedForwardConfig(
-            embedding_dimension=8,
-            intermediate_dimension=16,
-            ffn_type=FeedForward,
-        ),
         vocab_size=10,
-        num_layers=1,
         positional_embedding=None if position_type is RotaryPE else position_type,
     )
 
@@ -81,8 +86,9 @@ class ScriptedModel(nn.Module):
         self.generated_token_ids = generated_token_ids
         self.inputs = []
         self.attention_masks = []
+        self.num_loops = []
 
-    def forward(self, x, attention_mask=None, *, last_token_only=False):
+    def forward(self, x, attention_mask=None, *, last_token_only=False, num_loops=None):
         next_token_ids = torch.tensor(
             self.generated_token_ids[len(self.inputs)], device=x.device
         )
@@ -90,6 +96,7 @@ class ScriptedModel(nn.Module):
         self.attention_masks.append(
             None if attention_mask is None else attention_mask.clone()
         )
+        self.num_loops.append(num_loops)
         output_length = 1 if last_token_only else x.size(1)
         logits = torch.full(
             (x.size(0), output_length, 10), float("-inf"), device=x.device
@@ -375,6 +382,19 @@ def test_generate_repeats_eos_for_finished_batch_rows():
         torch.cat(generated, dim=1), torch.tensor([[2, 2, 2], [4, 5, 2]])
     )
     assert len(model.inputs) == 3
+
+
+def test_generate_passes_num_loops_to_the_model():
+    model = ScriptedModel([[1], [1]])
+    pipeline = TextGenerationPipeline(model, tokenizer=None)
+
+    list(
+        pipeline.generate(
+            torch.tensor([[1]]), max_new_tokens=2, temperature=0, num_loops=3
+        )
+    )
+
+    assert model.num_loops == [3, 3]
 
 
 def test_prompt_with_zero_new_tokens_returns_input():

@@ -33,10 +33,11 @@ class GPT2Loader:
     @staticmethod
     def build_model(rank):
         transformer_config = TransformerConfig.from_yml(GPT2Loader.MODEL_ARCH_FILE)
-        transformer_config.ffn_config.activation_fn = partial(
-            nn.GELU,
-            approximate="tanh",
-        )
+        for stage in transformer_config.stages:
+            stage.ffn_config.activation_fn = partial(
+                nn.GELU,
+                approximate="tanh",
+            )
 
         return Transformer(transformer_config).to(rank)
 
