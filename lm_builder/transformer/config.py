@@ -5,7 +5,7 @@ from typing import List, Optional, Type
 
 from torch import nn
 
-from lm_builder import attention, ffn, normalizers, positional_embeddings
+from lm_builder import attention, ffn, normalizers, positional_embeddings, residuals
 from lm_builder.utils import (
     is_positive_integer,
     is_positive_number,
@@ -25,6 +25,7 @@ class TransformerConfig:
     norm: normalizers.NormalizerConfig = field(
         default_factory=normalizers.NormalizerConfig
     )
+    residual: Optional[residuals.ResidualConfig] = None
     token_embedding: Type[nn.Module] = nn.Embedding
     positional_embedding: Optional[Type] = None
     positional_embedding_base: float = 10_000.0
@@ -45,6 +46,14 @@ class TransformerConfig:
         ):
             raise ValueError(
                 "final_logit_softcapping must be a positive finite number or None."
+            )
+
+        residual_type = self.residual.residual_type if self.residual else None
+        if residual_type is residuals.AttentionResidual and any(
+            stage.injection or stage.norm_between_loops for stage in self.stages
+        ):
+            raise ValueError(
+                "injection and norm_between_loops require the additive residual."
             )
 
     # Per-layer views across all stages, in layer order.
@@ -86,6 +95,12 @@ class TransformerConfig:
             config["context_length"],
             config["embedding_dimension"],
         )
+
         config["norm"] = normalizers.NormalizerConfig.build_config(config.get("norm"))
+
+        if config.get("residual") is not None:
+            config["residual"] = residuals.ResidualConfig.build_config(
+                config["residual"]
+            )
 
         return TransformerConfig(**config)

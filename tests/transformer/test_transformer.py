@@ -14,6 +14,7 @@ from lm_builder.positional_embeddings import (
     PositionalEmbeddingConfig,
     RotaryPE,
 )
+from lm_builder.residuals import AdditiveResidual
 from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
 
 
@@ -599,8 +600,9 @@ def test_block_applies_optional_sandwich_post_norms_and_compiles():
     expected_ffn, _ = block.ffn(block.ffn_norm(expected_mid))
     expected_out = expected_mid + block.post_ffn_norm(expected_ffn)
 
-    actual_out, _ = block(x)
-    torch.testing.assert_close(actual_out, expected_out)
+    residual = AdditiveResidual(x, config.residual)
+    block(residual)
+    torch.testing.assert_close(residual.state, expected_out)
 
     input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
     targets = torch.tensor([[2, 3, 4, 5], [6, 7, 8, 9]])

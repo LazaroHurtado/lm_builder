@@ -7,6 +7,7 @@ from lm_builder.attention import CausalMultiHeadAttention, GroupedQueryAttention
 from lm_builder.ffn import FeedForward, MixtureOfExperts
 from lm_builder.injections import LerpInjection
 from lm_builder.positional_embeddings import RotaryPE
+from lm_builder.residuals import AdditiveResidual
 from lm_builder.transformer import Transformer, TransformerConfig
 from lm_builder.transformer.stage import resolve_num_loops
 
@@ -183,9 +184,10 @@ def test_looped_stage_matches_manual_unroll():
     input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
 
     def run_blocks(x, *block_indices):
+        residual = AdditiveResidual(x, model.config.residual)
         for index in block_indices:
-            x, _ = model.blocks[index](x)
-        return x
+            model.blocks[index](residual)
+        return residual.state
 
     def unroll(num_loops):
         x = run_blocks(model.wte(input_ids), 0)

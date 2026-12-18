@@ -2,6 +2,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..residuals import ResidualConfig
 from .block import Block
 from .config import TransformerConfig
 from .stage import resolve_num_loops
@@ -44,6 +45,7 @@ class Transformer(nn.Module):
         self.embedding_dim = config.embedding_dimension
         self.context_length = config.context_length
         self.final_logit_softcapping = config.final_logit_softcapping
+        self.residual_config = config.residual or ResidualConfig()
 
         qk_embeddings = {}
         blocks = []
@@ -60,6 +62,7 @@ class Transformer(nn.Module):
                 Block(
                     attention_config=attention_config,
                     ffn_config=ffn_config.clone(),
+                    residual_config=self.residual_config,
                     qk_positional_embedding=qk_embeddings.get(pe_key),
                 )
             )
@@ -84,6 +87,9 @@ class Transformer(nn.Module):
         )
 
         self.embedding_dropout = nn.Dropout(config.embedding_dropout)
+        self.output_residual_query = self.residual_config.build_query(
+            self.embedding_dim
+        )
         self.norm = config.norm.build(self.embedding_dim)
 
         self.lm_head = nn.Linear(
@@ -125,13 +131,13 @@ class Transformer(nn.Module):
             dtype=torch.long,
         ).expand(batch_size, -1)
 
-    def execute_blocks(self, x, stage_index, attention_mask, block_inputs):
+    def execute_blocks(self, residual, stage_index, attention_mask, block_inputs):
         routing_losses = []
 
         for block in self.blocks[self.config.stage_layers[stage_index]]:
             qk_position_data, sdpa_mask = block_inputs.get(block.attn)
-            x, routing_loss = block(
-                x,
+            routing_loss = block(
+                residual,
                 attention_mask=attention_mask,
                 qk_position_data=qk_position_data,
                 sdpa_mask=sdpa_mask,
@@ -139,10 +145,10 @@ class Transformer(nn.Module):
             if routing_loss is not None:
                 routing_losses.append(routing_loss)
 
-        return x, routing_losses
+        return routing_losses
 
     def loop_blocks(  # pylint: disable=too-many-arguments
-        self, x, stage_index, attention_mask, block_inputs, *, num_loops=1
+        self, residual, stage_index, attention_mask, block_inputs, *, num_loops=1
     ):
         stage = self.config.stages[stage_index]
 
@@ -152,20 +158,22 @@ class Transformer(nn.Module):
         )
 
         routing_losses = []
-        stage_input = x
+        # Injection and norm_between_loops are additive-only (TransformerConfig checks).
+        stage_input = residual.state if injection is not None else None
         for loop in range(num_loops):
             if loop > 0 and stage.norm_between_loops:
-                x = self.norm(x)
+                residual.state = self.norm(residual.state)
 
             if injection is not None:
-                x = injection(x, stage_input)
+                residual.state = injection(residual.state, stage_input)
 
-            x, loop_routing_losses = self.execute_blocks(
-                x, stage_index, attention_mask, block_inputs
+            loop_routing_losses = self.execute_blocks(
+                residual, stage_index, attention_mask, block_inputs
             )
             routing_losses.extend(loop_routing_losses)
+            residual.close_group()
 
-        return x, routing_losses
+        return routing_losses
 
     def forward(  # pylint: disable=too-many-locals,too-many-arguments
         self,
@@ -200,15 +208,16 @@ class Transformer(nn.Module):
         x = self.embedding_dropout(x)  # (B, T, C)
 
         block_inputs = BlockInputCache(x, attention_mask, position_ids)
+        residual = self.residual_config.build(x)
 
         routing_losses = []
         stage_loops = resolve_num_loops(self.config.stages, num_loops)
         for stage_index, loops in enumerate(stage_loops):
-            x, stage_losses = self.loop_blocks(
-                x, stage_index, attention_mask, block_inputs, num_loops=loops
+            routing_losses += self.loop_blocks(
+                residual, stage_index, attention_mask, block_inputs, num_loops=loops
             )
-            routing_losses += stage_losses
 
+        x = residual.read(self.output_residual_query)
         if last_token_only:
             x = x[:, -1:, :]
         x = self.norm(x)
