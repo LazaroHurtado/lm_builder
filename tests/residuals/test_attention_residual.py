@@ -64,6 +64,40 @@ def test_read_matches_paper_pseudocode():
     )
 
 
+@pytest.mark.parametrize("scale_scores", [False, True])
+@pytest.mark.parametrize("normalize_values", [False, True])
+@pytest.mark.parametrize("close_group", [False, True])
+def test_read_options_match_numeric_reference(
+    scale_scores, normalize_values, close_group
+):
+    embedding = torch.tensor([[[1.0, 2.0, -3.0, 4.0]]])
+    first = torch.tensor([[[5.0, -2.0, 1.0, 3.0]]])
+    second = torch.tensor([[[-1.0, 4.0, 2.0, -2.0]]])
+    third = torch.tensor([[[2.0, -1.0, 3.0, 1.0]]])
+    query = torch.tensor([0.3, -0.7, 0.2, 0.5])
+    config = ResidualConfig(
+        type=AttentionResidual,
+        group_size=2,
+        scale_scores=scale_scores,
+        normalize_values=normalize_values,
+    )
+    residual = config.build(embedding)
+    for out in (first, second, third):
+        residual.add(out)
+    if close_group:
+        residual.close_group()
+
+    sources = torch.stack([embedding, first + second, third])
+    keys = sources / (sources.square().mean(dim=-1, keepdim=True) + 1e-6).sqrt()
+    scores = (keys * query).sum(dim=-1)
+    if scale_scores:
+        scores = scores / 2
+    values = keys if normalize_values else sources
+    expected = (scores.softmax(dim=0).unsqueeze(-1) * values).sum(dim=0)
+
+    torch.testing.assert_close(residual.read(query), expected)
+
+
 def test_groups_close_at_group_size_and_at_pass_end():
     embedding, *outs = torch.randn(6, 1, 1, 4)
     residual = ResidualConfig(type=AttentionResidual, group_size=2).build(embedding)
@@ -103,9 +137,15 @@ def test_attention_residual_model_matches_manual_unroll():
         )
 
 
-def test_attention_residual_compiles_as_one_full_graph():
+@pytest.mark.parametrize("enabled", [False, True])
+def test_attention_residual_compiles_as_one_full_graph(enabled):
     model = build_model(
-        attention={**ATTENTION, "qk_positional_embedding": {"type": "RotaryPE"}}
+        residual={
+            **ATTENTION_RESIDUAL,
+            "scale_scores": enabled,
+            "normalize_values": enabled,
+        },
+        attention={**ATTENTION, "qk_positional_embedding": {"type": "RotaryPE"}},
     )
     input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
     targets = torch.tensor([[2, 3, 4, 5], [6, 7, 8, 9]])
@@ -141,6 +181,8 @@ def test_attention_residual_compiles_as_one_full_graph():
             r"residual\.group_size",
         ),
         ({"residual": {"group_size": 2}}, "no effect with AdditiveResidual"),
+        ({"residual": {"scale_scores": True}}, "no effect with AdditiveResidual"),
+        ({"residual": {"normalize_values": True}}, "no effect with AdditiveResidual"),
     ],
 )
 def test_attention_residual_rejects_invalid_configs(overrides, match):

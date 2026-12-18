@@ -19,6 +19,8 @@ class AttentionResidual:
 
     def __init__(self, embedding, config):
         self.group_size = config.group_size
+        self.score_scale = embedding.size(-1) ** -0.5 if config.scale_scores else 1
+        self.normalize_values = config.normalize_values
 
         self.values = [embedding]
         self.keys = [_normalize(embedding)]
@@ -37,8 +39,10 @@ class AttentionResidual:
             values = values + [self.group]
             keys = keys + [_normalize(self.group)]
 
-        scores = torch.stack([key @ query for key in keys])
+        scores = torch.stack([key @ query for key in keys]) * self.score_scale
         weights = scores.softmax(dim=0)
+        if self.normalize_values:
+            values = keys
         return sum(
             weight.unsqueeze(-1) * value for weight, value in zip(weights, values)
         )
