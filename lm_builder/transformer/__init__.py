@@ -1,4 +1,4 @@
-from .block import Block
-from .config import TransformerConfig
-from .stage import StageConfig
+from .block import Block, BlockConfig
+from .config import TokenEmbeddingConfig, TransformerConfig, TransformerSpec
+from .stage import AttentionEntry, FeedForwardEntry, StageConfig, StageSpec
 from .transformer import Transformer

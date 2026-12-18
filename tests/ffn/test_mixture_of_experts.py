@@ -9,8 +9,13 @@ from lm_builder.attention import (
     AttentionConfig,
     CausalMultiHeadAttention,
 )
-from lm_builder.ffn import FeedForwardConfig, MixtureOfExperts
-from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
+from lm_builder.ffn import ActivationConfig, FeedForwardConfig, MixtureOfExperts
+from lm_builder.transformer import (
+    BlockConfig,
+    StageConfig,
+    Transformer,
+    TransformerConfig,
+)
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
@@ -20,49 +25,37 @@ def build_moe(
     dropout=0.0,
     num_shared_experts=0,
     bias=False,
-    activation_fn=nn.GELU,
+    activation_fn="GELU",
     dtype=torch.float32,
 ):
-    model = MixtureOfExperts(
-        FeedForwardConfig(
-            embedding_dimension=8,
-            intermediate_dimension=16,
-            ffn_type=MixtureOfExperts,
-            num_experts=num_experts,
-            top_k=top_k,
-            dropout=dropout,
-            num_shared_experts=num_shared_experts,
-            bias=bias,
-            activation_fn=activation_fn,
-        )
+    config = FeedForwardConfig(
+        intermediate_dimension=16,
+        type=MixtureOfExperts,
+        num_experts=num_experts,
+        top_k=top_k,
+        dropout=dropout,
+        num_shared_experts=num_shared_experts,
+        bias=bias,
+        activation_fn=activation_fn,
     )
-    return model.to(dtype=dtype)
+    return config.build(embedding_dimension=8).to(dtype=dtype)
 
 
 def build_moe_transformer(top_k=1):
+    block = BlockConfig(
+        attention=AttentionConfig(num_heads=2, type=CausalMultiHeadAttention),
+        ffn=FeedForwardConfig(
+            intermediate_dimension=16,
+            type=MixtureOfExperts,
+            num_experts=4,
+            top_k=top_k,
+        ),
+    )
     return Transformer(
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
-            stages=[
-                StageConfig(
-                    attention_config=[
-                        AttentionConfig(
-                            context_length=4,
-                            embedding_dimension=8,
-                            num_heads=2,
-                            attention_type=CausalMultiHeadAttention,
-                        )
-                    ],
-                    ffn_config=FeedForwardConfig(
-                        embedding_dimension=8,
-                        intermediate_dimension=16,
-                        ffn_type=MixtureOfExperts,
-                        num_experts=4,
-                        top_k=top_k,
-                    ),
-                )
-            ],
+            stages=[StageConfig(blocks=[block])],
             vocab_size=16,
         )
     )
@@ -124,41 +117,19 @@ def test_top_one_is_supported():
 
 @pytest.mark.parametrize("num_experts", [0, -1, 1.5, True])
 def test_num_experts_must_be_a_positive_integer(num_experts):
-    with pytest.raises(ValueError, match="num_experts must be a positive integer"):
-        MixtureOfExperts(
-            FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=MixtureOfExperts,
-                num_experts=num_experts,
-                top_k=2,
-            )
-        )
+    with pytest.raises(ValueError, match="num_experts"):
+        build_moe(num_experts=num_experts)
 
 
 @pytest.mark.parametrize("top_k", [0, -1, 1.5, True, 5])
 def test_top_k_must_be_between_one_and_num_experts(top_k):
-    with pytest.raises(
-        ValueError,
-        match="top_k must be an integer between 1 and num_experts",
-    ):
-        MixtureOfExperts(
-            FeedForwardConfig(
-                embedding_dimension=8,
-                intermediate_dimension=16,
-                ffn_type=MixtureOfExperts,
-                num_experts=4,
-                top_k=top_k,
-            )
-        )
+    with pytest.raises(ValueError, match="top_k"):
+        build_moe(top_k=top_k)
 
 
 @pytest.mark.parametrize("num_shared_experts", [-1, 1.5, True])
 def test_num_shared_experts_must_be_a_non_negative_integer(num_shared_experts):
-    with pytest.raises(
-        ValueError,
-        match="num_shared_experts must be a non-negative integer",
-    ):
+    with pytest.raises(ValueError, match="num_shared_experts"):
         build_moe(num_shared_experts=num_shared_experts)
 
 
@@ -170,18 +141,17 @@ def test_shared_expert_uses_combined_intermediate_width():
 
 
 def test_shared_experts_build_from_config():
-    config = FeedForwardConfig.build_config(
+    config = FeedForwardConfig.model_validate(
         {
             "type": "MixtureOfExperts",
             "intermediate_dimension": 16,
             "num_experts": 4,
             "top_k": 2,
             "num_shared_experts": 2,
-        },
-        embedding_dimension=8,
+        }
     )
 
-    model = MixtureOfExperts(config)
+    model = config.build(embedding_dimension=8)
 
     assert model.num_shared_experts == 2
     assert model.shared_expert.hidden_dim == 32
@@ -208,15 +178,12 @@ def test_expert_dimensions_do_not_require_kernel_alignment(
     embedding_dimension,
     intermediate_dimension,
 ):
-    model = MixtureOfExperts(
-        FeedForwardConfig(
-            embedding_dimension=embedding_dimension,
-            intermediate_dimension=intermediate_dimension,
-            ffn_type=MixtureOfExperts,
-            num_experts=4,
-            top_k=2,
-        )
-    )
+    model = FeedForwardConfig(
+        intermediate_dimension=intermediate_dimension,
+        type=MixtureOfExperts,
+        num_experts=4,
+        top_k=2,
+    ).build(embedding_dimension)
     inputs = torch.randn(2, 3, embedding_dimension)
 
     output, _ = model(inputs)
@@ -229,7 +196,7 @@ def test_moe_rejects_stateful_activations():
         ValueError,
         match="requires a stateless activation",
     ):
-        build_moe(activation_fn=nn.PReLU)
+        build_moe(activation_fn=ActivationConfig(type="PReLU"))
 
 
 @pytest.mark.parametrize(

@@ -5,8 +5,17 @@ from lm_builder.attention import (
     CausalMultiHeadAttention,
 )
 from lm_builder.ffn import FeedForward, FeedForwardConfig
-from lm_builder.positional_embeddings import AbsolutePE, LearnablePE
-from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
+from lm_builder.positional_embeddings import (
+    AbsolutePE,
+    InputPositionalEmbeddingConfig,
+    LearnablePE,
+)
+from lm_builder.transformer import (
+    BlockConfig,
+    StageConfig,
+    Transformer,
+    TransformerConfig,
+)
 
 CONTEXT_LENGTH = 8
 EMBEDDING_DIM = 6
@@ -14,29 +23,19 @@ BASE = 10_000.0
 
 
 def build_transformer(positional_embedding):
+    block = BlockConfig(
+        attention=AttentionConfig(num_heads=2, type=CausalMultiHeadAttention),
+        ffn=FeedForwardConfig(intermediate_dimension=12, type=FeedForward),
+    )
     return Transformer(
         TransformerConfig(
             embedding_dimension=EMBEDDING_DIM,
             context_length=CONTEXT_LENGTH,
-            stages=[
-                StageConfig(
-                    attention_config=[
-                        AttentionConfig(
-                            context_length=CONTEXT_LENGTH,
-                            embedding_dimension=EMBEDDING_DIM,
-                            num_heads=2,
-                            attention_type=CausalMultiHeadAttention,
-                        )
-                    ],
-                    ffn_config=FeedForwardConfig(
-                        embedding_dimension=EMBEDDING_DIM,
-                        intermediate_dimension=12,
-                        ffn_type=FeedForward,
-                    ),
-                )
-            ],
+            stages=[StageConfig(blocks=[block])],
             vocab_size=10,
-            positional_embedding=positional_embedding,
+            positional_embedding=InputPositionalEmbeddingConfig(
+                type=positional_embedding
+            ),
         )
     )
 
@@ -132,4 +131,4 @@ def test_transformer_passes_explicit_input_positions():
 def test_gpt2_uses_learnable_pe():
     config = TransformerConfig.from_yml("examples/gpt2_xl.yml")
 
-    assert config.positional_embedding is LearnablePE
+    assert config.positional_embedding.type is LearnablePE

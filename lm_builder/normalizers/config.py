@@ -1,48 +1,24 @@
-from __future__ import annotations
+from typing import Annotated
 
-from dataclasses import dataclass, field, replace
-from typing import Dict, Type
-
+from pydantic import AfterValidator
 from torch import nn
 
-from ..utils import resolve_class
+from ..config import ConfigModel, Registry
+
+NORMALIZERS = Registry.discover(
+    nn.modules.normalization,
+    nn.modules.batchnorm,
+    nn.modules.instancenorm,
+)
 
 
-@dataclass
-class NormalizerConfig:
-    normalizer_type: Type[nn.Module] = nn.LayerNorm
-    kwargs: Dict[str, object] = field(default_factory=dict)
+class NormalizerConfig(ConfigModel, extra="allow"):
+    type: Annotated[str, AfterValidator(NORMALIZERS.validate_name)] = "LayerNorm"
 
-    def build(self, dimension: int) -> nn.Module:
-        return self.normalizer_type(dimension, **self.kwargs)
+    def build(self) -> nn.Module:
+        return NORMALIZERS[self.type](**(self.model_extra or {}))
 
-    def clone(self) -> NormalizerConfig:
-        return replace(self, kwargs=dict(self.kwargs))
 
-    @staticmethod
-    def build_config(config=None) -> NormalizerConfig:
-        if config is None:
-            return NormalizerConfig()
-        if isinstance(config, NormalizerConfig):
-            return config
-        if not isinstance(config, dict):
-            raise TypeError("norm must be a mapping.")
-
-        config = dict(config)
-
-        # Imported here to avoid importing the package while it is still
-        # initializing this config module.
-        from lm_builder import normalizers  # pylint: disable=import-outside-toplevel
-
-        config = resolve_class(
-            config,
-            "type",
-            primary_module=normalizers,
-            fallback_module=nn,
-        )
-        normalizer_type = config.pop("type", nn.LayerNorm)
-
-        return NormalizerConfig(
-            normalizer_type=normalizer_type,
-            kwargs=config,
-        )
+def build_required_norm(config: NormalizerConfig | None, dimension: int) -> nn.Module:
+    """Only omitted or null pre-norms and final norms use the model width."""
+    return nn.LayerNorm(dimension) if config is None else config.build()

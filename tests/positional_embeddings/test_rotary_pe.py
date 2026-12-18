@@ -10,7 +10,7 @@ from lm_builder.attention import (
     AttentionConfig,
     CausalMultiHeadAttention,
 )
-from lm_builder.positional_embeddings import PositionalEmbeddingConfig
+from lm_builder.positional_embeddings import RotaryPEConfig
 from lm_builder.positional_embeddings.rotary_pe import RotaryPE
 
 NUM_HEAD = 4
@@ -173,15 +173,11 @@ def test_prepare_and_apply_qk_compile_as_one_full_graph(rope: RotaryPE):
 
 def test_rope_preserves_half_precision_with_position_ids():
     rope = RotaryPE(HEAD_DIM // NUM_HEAD, SEQ_LEN, BASE)
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=SEQ_LEN,
-            embedding_dimension=HEAD_DIM,
-            num_heads=NUM_HEAD,
-            attention_type=CausalMultiHeadAttention,
-        ),
-        qk_positional_embedding=rope,
-    ).half()
+    attention = (
+        AttentionConfig(type=CausalMultiHeadAttention, num_heads=NUM_HEAD)
+        .build(HEAD_DIM, SEQ_LEN, qk_positional_embedding=rope)
+        .half()
+    )
     inputs = torch.randn(2, SEQ_LEN, HEAD_DIM, dtype=torch.float16)
     attention_mask = torch.ones(2, SEQ_LEN, dtype=torch.bool)
     position_ids = torch.arange(SEQ_LEN).repeat(2, 1)
@@ -271,7 +267,7 @@ def test_yarn_scaling_matches_hugging_face(
 
 
 def test_yarn_builds_from_config_and_compiles_fullgraph():
-    config = PositionalEmbeddingConfig.build_config(
+    config = RotaryPEConfig.model_validate(
         {
             "type": "RotaryPE",
             "base": 10_000.0,

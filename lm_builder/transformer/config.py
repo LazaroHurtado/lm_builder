@@ -1,75 +1,82 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Optional, Type
+from copy import deepcopy
+from pathlib import Path
+from typing import Annotated, Self, Type
 
+from pydantic import (
+    BeforeValidator,
+    Field,
+    PlainSerializer,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 from torch import nn
 
-from lm_builder import attention, ffn, normalizers, positional_embeddings, residuals
-from lm_builder.utils import (
-    is_positive_integer,
-    is_positive_number,
-    load_yml,
-    resolve_class,
-)
+from ..config import ConfigModel, DropoutRate, Registry
+from ..normalizers import NormalizerConfig
+from ..positional_embeddings import InputPositionalEmbeddingConfig
+from ..residuals import AttentionResidual, ResidualConfig
+from ..utils import load_yml
+from .block import BlockConfig
+from .stage import StageConfig, StageSpec
 
-from .stage import StageConfig
+TOKEN_EMBEDDINGS = Registry(nn.Embedding)
 
 
-@dataclass
-class TransformerConfig:
-    embedding_dimension: int
-    context_length: int
-    stages: List[StageConfig]
-    vocab_size: int
-    norm: normalizers.NormalizerConfig = field(
-        default_factory=normalizers.NormalizerConfig
-    )
-    residual: Optional[residuals.ResidualConfig] = None
-    token_embedding: Type[nn.Module] = nn.Embedding
-    positional_embedding: Optional[Type] = None
-    positional_embedding_base: float = 10_000.0
+class TokenEmbeddingConfig(ConfigModel):
+    type: Annotated[
+        Type[nn.Module],
+        BeforeValidator(TOKEN_EMBEDDINGS.resolve),
+        PlainSerializer(TOKEN_EMBEDDINGS.name),
+    ] = nn.Embedding
+
+    def build(self, vocab_size: int, embedding_dimension: int) -> nn.Module:
+        return self.type(vocab_size, embedding_dimension)
+
+
+class _TransformerSettings(ConfigModel):
+    embedding_dimension: PositiveInt
+    context_length: PositiveInt
+    vocab_size: PositiveInt
+    norm: NormalizerConfig | None = None
+    residual: ResidualConfig | None = None
+    token_embedding: TokenEmbeddingConfig = TokenEmbeddingConfig()
+    positional_embedding: InputPositionalEmbeddingConfig | None = None
     lm_head_bias: bool = False
-    embedding_dropout: float = 0.0
+    embedding_dropout: DropoutRate = 0.0
     tie_word_embeddings: bool = False
-    final_logit_softcapping: Optional[float] = None
+    final_logit_softcapping: PositiveFloat | None = None
 
-    def __post_init__(self):
-        if not is_positive_integer(self.embedding_dimension):
-            raise ValueError("embedding_dimension must be a positive integer.")
-        if not is_positive_integer(self.context_length):
-            raise ValueError("context_length must be a positive integer.")
-        if not self.stages:
-            raise ValueError("stages must contain at least one StageConfig.")
-        if self.final_logit_softcapping is not None and not is_positive_number(
-            self.final_logit_softcapping
-        ):
-            raise ValueError(
-                "final_logit_softcapping must be a positive finite number or None."
+
+class TransformerConfig(_TransformerSettings):
+    """A concrete architecture with one block config per physical layer."""
+
+    stages: list[StageConfig] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_architecture(self) -> Self:
+        if (
+            self.residual is not None
+            and issubclass(self.residual.type, AttentionResidual)
+            and any(
+                stage.injection or stage.norm_between_loops for stage in self.stages
             )
-
-        residual_type = self.residual.residual_type if self.residual else None
-        if residual_type is residuals.AttentionResidual and any(
-            stage.injection or stage.norm_between_loops for stage in self.stages
         ):
             raise ValueError(
                 "injection and norm_between_loops require the additive residual."
             )
-
-    # Per-layer views across all stages, in layer order.
-    @property
-    def attention_config(self) -> List[attention.AttentionConfig]:
-        return [layer for stage in self.stages for layer in stage.attention_config]
+        for block in self.blocks:
+            block.attention.head_dimension(self.embedding_dimension)
+        return self
 
     @property
-    def ffn_config(self) -> List[ffn.FeedForwardConfig]:
-        return [
-            stage.ffn_config for stage in self.stages for _ in range(stage.num_layers)
-        ]
+    def blocks(self) -> list[BlockConfig]:
+        return [block for stage in self.stages for block in stage.blocks]
 
-    # Each stage's slice of the per-layer views.
     @property
-    def stage_layers(self) -> List[slice]:
+    def stage_layers(self) -> list[slice]:
         layers = []
         first_layer = 0
         for stage in self.stages:
@@ -78,27 +85,27 @@ class TransformerConfig:
         return layers
 
     @staticmethod
-    def from_yml(file: str) -> TransformerConfig:
-        return TransformerConfig.build_config(load_yml(file))
+    def from_yml(file: str | Path) -> TransformerConfig:
+        return TransformerSpec.from_yml(file).resolve()
 
-    @staticmethod
-    def build_config(config: dict) -> TransformerConfig:
-        config = dict(config)
 
-        config = resolve_class(config, "positional_embedding", positional_embeddings)
-        config = resolve_class(config, "token_embedding", nn)
+class TransformerSpec(_TransformerSettings):
+    """An editable architecture, before expanding each stage's component patterns."""
 
-        config["stages"] = StageConfig.build_configs(
-            config.get("stages"),
-            config["context_length"],
-            config["embedding_dimension"],
-        )
+    stages: list[StageSpec] = Field(min_length=1)
 
-        config["norm"] = normalizers.NormalizerConfig.build_config(config.get("norm"))
+    @classmethod
+    def from_yml(cls, file: str | Path) -> Self:
+        return cls.model_validate(load_yml(file))
 
-        if config.get("residual") is not None:
-            config["residual"] = residuals.ResidualConfig.build_config(
-                config["residual"]
-            )
+    def resolve(self) -> TransformerConfig:
+        stages = []
+        for index, stage in enumerate(self.stages):
+            try:
+                stages.append(stage.resolve())
+            except ValueError as error:
+                error.add_note(f"In stages[{index}].")
+                raise
 
-        return TransformerConfig(**config)
+        settings = {name: value for name, value in self if name != "stages"}
+        return TransformerConfig(stages=stages, **deepcopy(settings))

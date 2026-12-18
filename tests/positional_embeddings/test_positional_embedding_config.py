@@ -1,47 +1,33 @@
-import functools
-
 import pytest
-from torch import nn
+from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 
+from lm_builder.attention import AttentionConfig, CausalMultiHeadAttention
+from lm_builder.ffn import FeedForward, FeedForwardConfig
 from lm_builder.positional_embeddings import (
     PositionalEmbeddingConfig,
     RotaryPE,
+    RotaryPEConfig,
 )
+from lm_builder.transformer import StageSpec
 
 
-def test_build_config_resolves_type_and_constructor_kwargs():
-    config = PositionalEmbeddingConfig.build_config(
-        {
-            "type": "RotaryPE",
-            "base": 1_000_000.0,
-        }
+def test_rotary_config_resolves_type_and_options():
+    raw = {"type": "RotaryPE", "base": 1_000_000.0}
+    attention = AttentionConfig(
+        type=CausalMultiHeadAttention, num_heads=2, qk_positional_embedding=raw
     )
-
-    assert config.positional_embedding_type is RotaryPE
-    assert config.kwargs == {"base": 1_000_000.0}
-
-    positional_embedding = config.build(
-        embedding_dimension=4,
-        context_length=8,
-    )
+    assert raw == {"type": "RotaryPE", "base": 1_000_000.0}
+    assert attention.qk_positional_embedding == RotaryPEConfig(base=1_000_000.0)
+    positional_embedding = attention.build(8, 8).qk_positional_embedding
     assert isinstance(positional_embedding, RotaryPE)
     assert positional_embedding.embedding_dim == 4
     assert positional_embedding.context_len == 8
     assert positional_embedding.base == 1_000_000.0
 
 
-def test_build_config_does_not_mutate_input_dict():
-    raw_config = {"type": "RotaryPE", "base": 1_000_000.0}
-
-    first = PositionalEmbeddingConfig.build_config(raw_config)
-    second = PositionalEmbeddingConfig.build_config(raw_config)
-
-    assert raw_config == {"type": "RotaryPE", "base": 1_000_000.0}
-    assert first == second
-
-
 def test_build_returns_independent_positional_embeddings():
-    config = PositionalEmbeddingConfig.build_config({"type": "RotaryPE"})
+    config = RotaryPEConfig()
 
     first = config.build(embedding_dimension=4, context_length=8)
     second = config.build(embedding_dimension=4, context_length=8)
@@ -49,50 +35,56 @@ def test_build_returns_independent_positional_embeddings():
     assert first is not second
 
 
-def test_build_config_requires_mapping():
-    with pytest.raises(TypeError, match="must be a mapping"):
-        PositionalEmbeddingConfig.build_config("RotaryPE")
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "RotaryPE",
+        {"base": 1_000_000.0},
+        {"type": "UnknownPE"},
+        {"type": "RotaryPE", "base": None},
+        {"type": "RotaryPE", "scale": 2.0},
+    ],
+)
+def test_resolved_attention_requires_a_complete_position_config(invalid):
+    with pytest.raises(ValidationError, match="qk_positional_embedding"):
+        AttentionConfig(
+            type=CausalMultiHeadAttention,
+            num_heads=2,
+            qk_positional_embedding=invalid,
+        )
 
 
-def test_build_config_requires_type():
-    with pytest.raises(ValueError, match="type is required"):
-        PositionalEmbeddingConfig.build_config({"base": 1_000_000.0})
+def test_python_position_config_survives_pattern_resolution():
+    class ScaledPositionConfig(PositionalEmbeddingConfig):
+        scale: float
 
+        def build(self, embedding_dimension, context_length):
+            return RotaryPE(
+                embedding_dimension, context_length, scaling_factor=self.scale
+            )
 
-def test_build_does_not_require_attention_specific_interface():
-    config = PositionalEmbeddingConfig(positional_embedding_type=nn.Identity)
-
-    assert isinstance(config.build(4, 8), nn.Identity)
-
-
-def test_build_supports_stateful_applicator():
-    class StatefulApplicator(nn.Module):
-        def __init__(self, *_args):
-            super().__init__()
-
-        def prepare(self, *_args):
-            return None
-
-        def apply_qk(self, query, key, _position_data):
-            return query, key
-
-    config = PositionalEmbeddingConfig(positional_embedding_type=StatefulApplicator)
-
-    assert isinstance(config.build(4, 8), StatefulApplicator)
-
-
-def test_build_supports_wrapped_instance_applicator():
-    class WrappedApplicator(nn.Module):
-        def __init__(self, *_args):
-            super().__init__()
-            self.apply_qk = functools.partial(self._apply_qk)
-
-        def prepare(self, *_args):
-            return None
-
-        def _apply_qk(self, query, key, _position_data):
-            return query, key
-
-    config = PositionalEmbeddingConfig(positional_embedding_type=WrappedApplicator)
-
-    assert isinstance(config.build(4, 8), WrappedApplicator)
+    position = ScaledPositionConfig(scale=2.0)
+    spec = StageSpec(
+        num_layers=2,
+        attention=[
+            AttentionConfig(
+                type=CausalMultiHeadAttention,
+                num_heads=2,
+                qk_positional_embedding=position,
+            ),
+            AttentionConfig(
+                type=CausalMultiHeadAttention,
+                num_heads=2,
+                qk_positional_embedding=RotaryPEConfig(),
+            ),
+        ],
+        ffn=FeedForwardConfig(type=FeedForward, intermediate_dimension=16),
+    )
+    layer, rotary = spec.resolve().blocks
+    position.scale = 4.0
+    assert layer.attention.build(8, 8).qk_positional_embedding.scaling_factor == 2.0
+    assert rotary.attention.qk_positional_embedding == RotaryPEConfig()
+    with pytest.raises(ValidationError, match="base"):
+        ScaledPositionConfig(scale=2.0, base=5000)
+    with pytest.raises(PydanticSerializationError, match="no declared YAML type"):
+        spec.model_dump(warnings="error")

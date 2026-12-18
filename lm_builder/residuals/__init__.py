@@ -1,3 +1,3 @@
 from .additive import AdditiveResidual
 from .attention import AttentionResidual
-from .config import ResidualConfig
+from .config import RESIDUAL_TYPES, ResidualConfig

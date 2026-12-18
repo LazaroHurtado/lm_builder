@@ -2,11 +2,28 @@ from collections import OrderedDict
 
 import pytest
 import torch
+import yaml
 
 from examples.gpt2 import GPT2Loader
 from examples.llama2 import Llama2Loader
 from examples.qwen3 import Qwen3Loader
-from lm_builder.utils import change_state_dict_names, combine_qkv_projections
+from lm_builder.utils import change_state_dict_names, combine_qkv_projections, load_yml
+
+
+@pytest.mark.parametrize("approximation", ["tanh", "none"])
+def test_gpt2_loader_uses_yaml_activation(tmp_path, monkeypatch, approximation):
+    config = load_yml(GPT2Loader.MODEL_ARCH_FILE)
+    if approximation == "none":
+        config["stages"][0]["ffn"]["activation_fn"] = "GELU"
+    path = tmp_path / "gpt2.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.setattr(GPT2Loader, "MODEL_ARCH_FILE", path)
+
+    with torch.device("meta"):
+        model = GPT2Loader.build_model("meta")
+    activation = model.blocks[0].ffn.activation_fn
+    assert isinstance(activation, torch.nn.GELU)
+    assert activation.approximate == approximation
 
 
 def test_gpt2_checkpoint_keeps_fused_qkv_projection():

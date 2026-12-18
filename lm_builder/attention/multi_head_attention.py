@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .config import AttentionConfig
+if TYPE_CHECKING:
+    from .config import AttentionConfig
 
 
 class MultiHeadAttention(nn.Module):
@@ -14,6 +17,7 @@ class MultiHeadAttention(nn.Module):
     def __init__(
         self,
         config: AttentionConfig,
+        embedding_dimension: int,
         qk_positional_embedding=None,
     ):
         super().__init__()
@@ -22,16 +26,13 @@ class MultiHeadAttention(nn.Module):
         ):
             raise ValueError(f"{type(self).__name__} does not support window_size.")
 
-        self.embedding_dim = config.embedding_dimension
+        self.embedding_dim = embedding_dimension
         self.num_heads = config.num_heads
         self.window_size = config.window_size
         self.qk_positional_embedding = qk_positional_embedding
-        self.head_dim = config.head_dim
+        self.head_dim = config.head_dimension(embedding_dimension)
 
         self.kv_heads = self._get_num_kv_heads(config)
-        assert (
-            self.num_heads % self.kv_heads == 0
-        ), "Number of query heads must be divisible by the number of key/value heads."
 
         self.q_dim = self.num_heads * self.head_dim
         self.kv_dim = self.kv_heads * self.head_dim
@@ -44,8 +45,8 @@ class MultiHeadAttention(nn.Module):
 
         self.has_qk_norm = config.qk_norm is not None
         if self.has_qk_norm:
-            self.q_norm = config.qk_norm.build(self.head_dim)
-            self.k_norm = config.qk_norm.build(self.head_dim)
+            self.q_norm = config.qk_norm.build()
+            self.k_norm = config.qk_norm.build()
 
         self.attn_dropout = nn.Dropout(config.attn_dropout)
         self.resid_dropout = nn.Dropout(config.resid_dropout)

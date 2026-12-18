@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .causal_attention import CausalMultiHeadAttention
-from .config import AttentionConfig
+
+if TYPE_CHECKING:
+    from .config import AttentionConfig
 
 
 class GroupedQueryAttention(CausalMultiHeadAttention):

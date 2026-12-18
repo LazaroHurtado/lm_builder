@@ -1,54 +1,78 @@
-from __future__ import annotations
+from abc import ABC, abstractmethod
+from typing import Annotated, Literal, Type
 
-from dataclasses import dataclass, field, replace
-from typing import Dict, Optional, Type
+from pydantic import (
+    BeforeValidator,
+    Field,
+    InstanceOf,
+    PlainSerializer,
+    PositiveFloat,
+    WrapSerializer,
+)
+from torch import nn
 
-from ..utils import resolve_class
+from ..config import ConfigModel, Registry
+from .absolute_pe import AbsolutePE
+from .learnable_pe import LearnablePE
+from .rotary_pe import RotaryPE
 
 
-@dataclass
-class PositionalEmbeddingConfig:
-    positional_embedding_type: Type
-    kwargs: Dict[str, object] = field(default_factory=dict)
+INPUT_POSITIONAL_EMBEDDINGS = Registry(AbsolutePE, LearnablePE)
 
+
+class InputPositionalEmbeddingConfig(ConfigModel):
+    type: Annotated[
+        Type[nn.Module],
+        BeforeValidator(INPUT_POSITIONAL_EMBEDDINGS.resolve),
+        PlainSerializer(INPUT_POSITIONAL_EMBEDDINGS.name),
+    ]
+    base: PositiveFloat = 10_000.0
+
+    def build(self, context_length: int, embedding_dimension: int) -> nn.Module:
+        return self.type(context_length, embedding_dimension, self.base)
+
+
+class PositionalEmbeddingConfig(ConfigModel, ABC):
+    """Python extensions implement their own constructor and declare their fields."""
+
+    @abstractmethod
     def build(self, embedding_dimension: int, context_length: int):
-        positional_embedding = self.positional_embedding_type(
-            embedding_dimension,
-            context_length,
-            **self.kwargs,
-        )
-        return positional_embedding
-
-    def clone(self) -> PositionalEmbeddingConfig:
-        return replace(self, kwargs=dict(self.kwargs))
+        """Construct the Q/K position applicator for one head."""
 
     def cache_key(self, embedding_dimension: int):
-        return (
-            self.positional_embedding_type,
+        return type(self), embedding_dimension, tuple(self)
+
+
+class RotaryPEConfig(PositionalEmbeddingConfig):
+    type: Literal["RotaryPE"] = "RotaryPE"
+    base: PositiveFloat = 10_000.0
+    scaling_factor: PositiveFloat = 1.0
+    original_context_length: PositiveFloat | None = None
+    beta_slow: PositiveFloat = 1.0
+    beta_fast: PositiveFloat = 32.0
+    attention_factor: float | None = None
+
+    def build(self, embedding_dimension: int, context_length: int) -> RotaryPE:
+        return RotaryPE(
             embedding_dimension,
-            tuple(sorted(self.kwargs.items())),
+            context_length,
+            base=self.base,
+            scaling_factor=self.scaling_factor,
+            original_context_length=self.original_context_length,
+            beta_slow=self.beta_slow,
+            beta_fast=self.beta_fast,
+            attention_factor=self.attention_factor,
         )
 
-    @staticmethod
-    def build_config(config) -> Optional[PositionalEmbeddingConfig]:
-        if isinstance(config, PositionalEmbeddingConfig):
-            return config
-        if not isinstance(config, dict):
-            raise TypeError("qk_positional_embedding must be a mapping.")
-        config = dict(config)
 
-        # Imported here to avoid importing the package while it is still
-        # initializing this config module.
-        from lm_builder import (  # pylint: disable=import-outside-toplevel
-            positional_embeddings,
-        )
+def _serialize_position(value, handler):
+    if not isinstance(value, RotaryPEConfig):
+        raise ValueError(f"{type(value).__name__} has no declared YAML type.")
+    return handler(value)
 
-        config = resolve_class(config, "type", primary_module=positional_embeddings)
-        if "type" not in config:
-            raise ValueError("qk_positional_embedding.type is required.")
 
-        positional_embedding_type = config.pop("type")
-        return PositionalEmbeddingConfig(
-            positional_embedding_type=positional_embedding_type,
-            kwargs=config,
-        )
+QKPositionalEmbedding = Annotated[
+    Annotated[RotaryPEConfig, Field(discriminator="type")]
+    | InstanceOf[PositionalEmbeddingConfig],
+    WrapSerializer(_serialize_position),
+]

@@ -1,41 +1,50 @@
 from torch import nn
 
 from ..attention import AttentionConfig
+from ..config import ConfigModel
 from ..ffn import FeedForwardConfig
+from ..normalizers import build_required_norm
 from ..residuals import ResidualConfig
+
+
+class BlockConfig(ConfigModel):
+    attention: AttentionConfig
+    ffn: FeedForwardConfig
 
 
 class Block(nn.Module):
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
-        attention_config: AttentionConfig,
-        ffn_config: FeedForwardConfig,
+        config: BlockConfig,
         residual_config: ResidualConfig,
+        *,
+        embedding_dimension: int,
+        context_length: int,
         qk_positional_embedding=None,
     ):
         super().__init__()
 
-        self.embedding_dim = attention_config.embedding_dimension
+        self.embedding_dim = embedding_dimension
 
         self.attn_residual_query = residual_config.build_query(self.embedding_dim)
-        self.attn_norm = attention_config.norm.build(self.embedding_dim)
-        self.attn = attention_config.attention_type(
-            attention_config, qk_positional_embedding=qk_positional_embedding
+        self.attn_norm = build_required_norm(config.attention.norm, self.embedding_dim)
+        self.attn = config.attention.build(
+            self.embedding_dim,
+            context_length,
+            qk_positional_embedding=qk_positional_embedding,
         )
         self.post_attn_norm = (
-            attention_config.post_norm.build(self.embedding_dim)
-            if attention_config.post_norm is not None
+            config.attention.post_norm.build()
+            if config.attention.post_norm is not None
             else None
         )
 
         self.ffn_residual_query = residual_config.build_query(self.embedding_dim)
-        self.ffn_norm = ffn_config.norm.build(self.embedding_dim)
-        self.ffn = ffn_config.ffn_type(ffn_config)
+        self.ffn_norm = build_required_norm(config.ffn.norm, self.embedding_dim)
+        self.ffn = config.ffn.build(self.embedding_dim)
         self.post_ffn_norm = (
-            ffn_config.post_norm.build(self.embedding_dim)
-            if ffn_config.post_norm is not None
-            else None
+            config.ffn.post_norm.build() if config.ffn.post_norm is not None else None
         )
 
     def forward(

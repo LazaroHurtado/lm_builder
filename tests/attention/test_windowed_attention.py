@@ -19,16 +19,9 @@ from lm_builder.attention import (
     ],
 )
 def test_causal_attention_builds_windowed_mask(attention_type, kv_heads):
-    attention = attention_type(
-        AttentionConfig(
-            context_length=5,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=attention_type,
-            kv_heads=kv_heads,
-            window_size=3,
-        )
-    )
+    attention = AttentionConfig(
+        type=attention_type, num_heads=4, kv_heads=kv_heads, window_size=3
+    ).build(embedding_dimension=8, context_length=5)
 
     attention_mask = attention._build_base_attention_mask(
         query_length=5,
@@ -50,15 +43,9 @@ def test_causal_attention_builds_windowed_mask(attention_type, kv_heads):
 
 
 def test_causal_attention_without_window_builds_full_triangle():
-    attention = GroupedQueryAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=GroupedQueryAttention,
-            kv_heads=2,
-        )
-    )
+    attention = AttentionConfig(
+        type=GroupedQueryAttention, num_heads=4, kv_heads=2
+    ).build(embedding_dimension=8, context_length=4)
 
     attention_mask = attention._build_base_attention_mask(
         query_length=4,
@@ -71,15 +58,9 @@ def test_causal_attention_without_window_builds_full_triangle():
 
 
 def test_windowed_attention_uses_only_the_current_window():
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=1,
-            num_heads=1,
-            attention_type=CausalMultiHeadAttention,
-            window_size=2,
-        )
-    )
+    attention = AttentionConfig(
+        type=CausalMultiHeadAttention, num_heads=1, window_size=2
+    ).build(embedding_dimension=1, context_length=4)
     query = torch.zeros(1, 1, 4, 1)
     key = torch.zeros(1, 1, 4, 1)
     value = torch.tensor([[[[1.0], [2.0], [4.0], [8.0]]]])
@@ -102,27 +83,17 @@ def test_windowed_attention_uses_only_the_current_window():
 
 @pytest.mark.parametrize("window_size", [0, -1, 1.5, True, "3"])
 def test_attention_config_rejects_invalid_window_size(window_size):
-    with pytest.raises(
-        ValueError,
-        match="window_size must be a positive integer or None",
-    ):
+    with pytest.raises(ValueError, match="window_size"):
         AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
             num_heads=2,
-            attention_type=CausalMultiHeadAttention,
+            type=CausalMultiHeadAttention,
             window_size=window_size,
         )
 
 
 def test_attention_does_not_register_context_sized_mask():
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=32_768,
-            embedding_dimension=8,
-            num_heads=2,
-            attention_type=CausalMultiHeadAttention,
-        )
+    attention = AttentionConfig(type=CausalMultiHeadAttention, num_heads=2).build(
+        embedding_dimension=8, context_length=32_768
     )
 
     assert "attention_mask" not in dict(attention.named_buffers())
@@ -136,12 +107,6 @@ def test_noncausal_attention_cannot_enable_window_support_directly():
         ValueError,
         match="NonCausalWindowAttention does not support window_size",
     ):
-        NonCausalWindowAttention(
-            AttentionConfig(
-                context_length=4,
-                embedding_dimension=8,
-                num_heads=2,
-                attention_type=NonCausalWindowAttention,
-                window_size=2,
-            )
-        )
+        AttentionConfig(
+            type=NonCausalWindowAttention, num_heads=2, window_size=2
+        ).build(embedding_dimension=8, context_length=4)

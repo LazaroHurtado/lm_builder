@@ -1,8 +1,10 @@
 context_length: 1024
 embedding_dimension: 1600
-positional_embedding: LearnablePE
-norm:
+positional_embedding:
+  type: LearnablePE
+norm: &norm
   type: LayerNorm
+  normalized_shape: 1600
   bias: true
 lm_head_bias: false
 embedding_dropout: 0.1
@@ -11,22 +13,19 @@ vocab_size: 50257
 
 stages:
   - num_layers: 48
-    attention_config:
+    attention:
+      type: CausalMultiHeadAttention
       num_heads: 25
       attn_dropout: 0.1
       resid_dropout: 0.1
       bias: true
-      norm:
-        type: LayerNorm
-        bias: true
-      pattern:
-        - type: CausalMultiHeadAttention
-    ffn_config:
+      norm: *norm
+    ffn:
       type: ClassicFeedForward
       intermediate_dimension: 6400
       dropout: 0.1
-      activation_fn: GELU
+      activation_fn:
+        type: GELU
+        approximate: tanh
       bias: true
-      norm:
-        type: LayerNorm
-        bias: true
+      norm: *norm

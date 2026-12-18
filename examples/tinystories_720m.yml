@@ -3,25 +3,23 @@ vocab_size: 50257
 
 embedding_dimension: 768
 embedding_dropout: 0.1
-norm:
+norm: &norm
   type: LayerNorm
+  normalized_shape: 768
   bias: true
 
 stages:
   - num_layers: 17
-    attention_config:
+    attention:
+      type: CausalMultiHeadAttention
+      num_heads: 12
       qk_positional_embedding:
         type: RotaryPE
-      num_heads: 12
       attn_dropout: 0.1
       resid_dropout: 0.1
       bias: true
-      norm:
-        type: LayerNorm
-        bias: true
-      pattern:
-        - type: CausalMultiHeadAttention
-    ffn_config:
+      norm: *norm
+    ffn:
       type: MixtureOfExperts
       intermediate_dimension: 3072
       num_experts: 4
@@ -30,6 +28,4 @@ stages:
       dropout: 0.1
       activation_fn: GELU
       bias: true
-      norm:
-        type: LayerNorm
-        bias: true
+      norm: *norm

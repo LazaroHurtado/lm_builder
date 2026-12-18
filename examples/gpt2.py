@@ -1,9 +1,7 @@
 import gc
 import os
-from functools import partial
 
 import torch
-import torch.nn as nn
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from lm_builder import TextGenerationPipeline
@@ -33,12 +31,6 @@ class GPT2Loader:
     @staticmethod
     def build_model(rank):
         transformer_config = TransformerConfig.from_yml(GPT2Loader.MODEL_ARCH_FILE)
-        for stage in transformer_config.stages:
-            stage.ffn_config.activation_fn = partial(
-                nn.GELU,
-                approximate="tanh",
-            )
-
         return Transformer(transformer_config).to(rank)
 
     @staticmethod

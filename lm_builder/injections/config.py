@@ -1,33 +1,17 @@
-from __future__ import annotations
+from typing import Annotated, Literal
 
-from dataclasses import dataclass, field
-from typing import Dict, Type
+from pydantic import Field
 
-from torch import nn
-
-from ..utils import resolve_class
+from ..config import ConfigModel
+from .lerp import LerpInjection
 
 
-@dataclass
-class InjectionConfig:
-    injection_type: Type[nn.Module]
-    kwargs: Dict[str, object] = field(default_factory=dict)
+class LerpInjectionConfig(ConfigModel):
+    type: Literal["LerpInjection"] = "LerpInjection"
+    init: float = Field(gt=0, lt=1)
 
-    def build(self, embedding_dimension: int) -> nn.Module:
-        return self.injection_type(embedding_dimension, **self.kwargs)
+    def build(self, embedding_dimension: int) -> LerpInjection:
+        return LerpInjection(embedding_dimension, init=self.init)
 
-    @staticmethod
-    def build_config(config) -> InjectionConfig:
-        if not isinstance(config, dict):
-            raise TypeError("injection must be a mapping.")
 
-        # Imported here to avoid importing the package while it is still
-        # initializing this config module.
-        from lm_builder import injections  # pylint: disable=import-outside-toplevel
-
-        config = resolve_class(config, "type", primary_module=injections)
-        if "type" not in config:
-            raise ValueError("injection.type is required.")
-
-        injection_type = config.pop("type")
-        return InjectionConfig(injection_type=injection_type, kwargs=config)
+InjectionConfig = Annotated[LerpInjectionConfig, Field(discriminator="type")]

@@ -2,6 +2,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..normalizers import build_required_norm
 from ..residuals import ResidualConfig
 from .block import Block
 from .config import TransformerConfig
@@ -49,23 +50,24 @@ class Transformer(nn.Module):
 
         qk_embeddings = {}
         blocks = []
-        for attention_config, ffn_config in zip(
-            config.attention_config, config.ffn_config
-        ):
-            pe_key = attention_config.qk_positional_embedding_key
-            if pe_key is not None and pe_key not in qk_embeddings:
-                qk_embeddings[pe_key] = attention_config.qk_positional_embedding.build(
-                    attention_config.head_dim,
-                    self.context_length,
-                )
-            blocks.append(
-                Block(
-                    attention_config=attention_config,
-                    ffn_config=ffn_config.clone(),
-                    residual_config=self.residual_config,
-                    qk_positional_embedding=qk_embeddings.get(pe_key),
-                )
+        for block_config in config.blocks:
+            attention = block_config.attention
+            position = attention.qk_positional_embedding
+            key = (
+                position.cache_key(attention.head_dimension(self.embedding_dim))
+                if position is not None
+                else None
             )
+            block = Block(
+                block_config,
+                residual_config=self.residual_config,
+                embedding_dimension=self.embedding_dim,
+                context_length=self.context_length,
+                qk_positional_embedding=qk_embeddings.get(key),
+            )
+            if key is not None:
+                qk_embeddings[key] = block.attn.qk_positional_embedding
+            blocks.append(block)
         self.blocks = nn.ModuleList(blocks)
 
         self.injections = nn.ModuleDict()
@@ -75,13 +77,9 @@ class Transformer(nn.Module):
             stage_injection = stage.injection.build(self.embedding_dim)
             self.injections[str(stage_index)] = stage_injection
 
-        self.wte = config.token_embedding(config.vocab_size, self.embedding_dim)
+        self.wte = config.token_embedding.build(config.vocab_size, self.embedding_dim)
         self.wpe = (
-            config.positional_embedding(
-                self.context_length,
-                self.embedding_dim,
-                config.positional_embedding_base,
-            )
+            config.positional_embedding.build(self.context_length, self.embedding_dim)
             if config.positional_embedding is not None
             else None
         )
@@ -90,7 +88,7 @@ class Transformer(nn.Module):
         self.output_residual_query = self.residual_config.build_query(
             self.embedding_dim
         )
-        self.norm = config.norm.build(self.embedding_dim)
+        self.norm = build_required_norm(config.norm, self.embedding_dim)
 
         self.lm_head = nn.Linear(
             self.embedding_dim, config.vocab_size, bias=config.lm_head_bias

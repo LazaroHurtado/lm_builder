@@ -8,15 +8,9 @@ from lm_builder.attention import AttentionConfig, GroupedQueryAttention
 @pytest.mark.parametrize("kv_heads", [1, 2])
 def test_grouped_query_attention_shares_key_value_heads(kv_heads):
     torch.manual_seed(0)
-    attention = GroupedQueryAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=GroupedQueryAttention,
-            kv_heads=kv_heads,
-        )
-    )
+    attention = AttentionConfig(
+        type=GroupedQueryAttention, num_heads=4, kv_heads=kv_heads
+    ).build(embedding_dimension=8, context_length=4)
     inputs = torch.randn(2, 4, 8)
     query, key, value = attention.get_qkv(inputs)
 
@@ -44,16 +38,9 @@ def test_grouped_query_attention_shares_key_value_heads(kv_heads):
 
 
 def test_grouped_query_attention_uses_explicit_head_dimension():
-    attention = GroupedQueryAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            head_dim=3,
-            attention_type=GroupedQueryAttention,
-            kv_heads=2,
-        )
-    )
+    attention = AttentionConfig(
+        type=GroupedQueryAttention, num_heads=4, head_dim=3, kv_heads=2
+    ).build(embedding_dimension=8, context_length=4)
     inputs = torch.randn(2, 4, 8)
     query, key, value = attention.get_qkv(inputs)
 

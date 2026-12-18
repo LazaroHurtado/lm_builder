@@ -4,33 +4,29 @@ lm_head_bias: false
 embedding_dropout: 0.0
 tie_word_embeddings: true
 vocab_size: 151936
-norm:
+norm: &norm
   type: RMSNorm
+  normalized_shape: 1024
   eps: 1.0e-6
 
 stages:
   - num_layers: 28
-    attention_config:
+    attention:
+      type: GroupedQueryAttention
+      num_heads: 16
+      kv_heads: 8
+      head_dim: 128
       qk_positional_embedding:
         type: RotaryPE
         base: 1000000.0
-      num_heads: 16
-      head_dim: 128
       bias: false
-      norm:
-        type: RMSNorm
-        eps: 1.0e-6
+      norm: *norm
       qk_norm:
-        type: RMSNorm
-        eps: 1.0e-6
-      pattern:
-        - type: GroupedQueryAttention
-          kv_heads: 8
-    ffn_config:
+        <<: *norm
+        normalized_shape: 128
+    ffn:
       type: FeedForward
       intermediate_dimension: 3072
       activation_fn: SiLU
       bias: false
-      norm:
-        type: RMSNorm
-        eps: 1.0e-6
+      norm: *norm

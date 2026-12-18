@@ -12,9 +12,8 @@ class LerpInjection(nn.Module):
 
     def __init__(self, _embedding_dim: int, init: float):
         super().__init__()
-        if not 0 < init < 1:
+        if not isinstance(init, (int, float)) or not 0 < init < 1:
             raise ValueError("LerpInjection init must be between 0 and 1.")
-
         self.logit = nn.Parameter(torch.logit(torch.tensor(float(init))))
 
     def forward(self, state, stage_input):

@@ -1,6 +1,5 @@
 from collections import OrderedDict
 from functools import reduce
-import math
 
 import torch
 import yaml
@@ -8,15 +7,6 @@ import yaml
 
 def is_positive_integer(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def is_positive_number(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value > 0
-    )
 
 
 def get_device():
@@ -40,18 +30,6 @@ def select_positional_embedding(weight, x, position_ids=None):
 
     position_ids = position_ids.to(device=weight.device, dtype=torch.long)
     return weight[position_ids, :embedding_dim]
-
-
-def resolve_class(config, key, primary_module, fallback_module=None):
-    config = dict(config)
-    if key in config and isinstance(config[key], str):
-        if hasattr(primary_module, config[key]):
-            config[key] = getattr(primary_module, config[key])
-        elif (fallback_module is not None) and hasattr(fallback_module, config[key]):
-            config[key] = getattr(fallback_module, config[key])
-        else:
-            raise ValueError(f"Unknown {key} {config[key]!r}.")
-    return config
 
 
 @torch.no_grad()

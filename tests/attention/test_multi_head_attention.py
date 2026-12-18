@@ -8,7 +8,7 @@ from lm_builder.attention import (
     CausalMultiHeadAttention,
     GroupedQueryAttention,
 )
-from lm_builder.normalizers import NormalizerConfig, RMSNorm
+from lm_builder.normalizers import NormalizerConfig
 
 
 class RecordingPositionalEmbedding(nn.Module):
@@ -39,15 +39,9 @@ def test_scaled_dot_product_attention_dropout_respects_module_mode(monkeypatch):
         "scaled_dot_product_attention",
         scaled_dot_product_attention,
     )
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=2,
-            attention_type=CausalMultiHeadAttention,
-            attn_dropout=0.5,
-        )
-    )
+    attention = AttentionConfig(
+        type=CausalMultiHeadAttention, num_heads=2, attn_dropout=0.5
+    ).build(embedding_dimension=8, context_length=4)
     inputs = torch.randn(1, 4, 8)
 
     attention.eval()
@@ -73,16 +67,9 @@ def test_attention_uses_one_equivalent_qkv_projection(
 ):
     torch.manual_seed(17)
     embedding_dimension = 8
-    attention = attention_type(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=embedding_dimension,
-            num_heads=4,
-            attention_type=attention_type,
-            kv_heads=kv_heads,
-            bias=True,
-        )
-    )
+    attention = AttentionConfig(
+        type=attention_type, num_heads=4, kv_heads=kv_heads, bias=True
+    ).build(embedding_dimension=embedding_dimension, context_length=4)
     query_projection = nn.Linear(embedding_dimension, embedding_dimension)
     key_projection = nn.Linear(embedding_dimension, kv_dimension)
     value_projection = nn.Linear(embedding_dimension, kv_dimension)
@@ -121,13 +108,8 @@ def test_attention_uses_one_equivalent_qkv_projection(
 
 
 def test_attention_infers_head_dimension_from_embedding_dimension():
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=CausalMultiHeadAttention,
-        )
+    attention = AttentionConfig(type=CausalMultiHeadAttention, num_heads=4).build(
+        embedding_dimension=8, context_length=4
     )
 
     assert attention.head_dim == 2
@@ -140,30 +122,19 @@ def test_attention_infers_head_dimension_from_embedding_dimension():
 
 
 def test_inferred_head_dimension_uses_embedding_to_head_ratio():
-    config = AttentionConfig(
-        context_length=4,
-        embedding_dimension=10,
-        num_heads=4,
-        attention_type=CausalMultiHeadAttention,
-    )
-    attention = CausalMultiHeadAttention(config)
+    config = AttentionConfig(type=CausalMultiHeadAttention, num_heads=4)
+    attention = config.build(embedding_dimension=10, context_length=4)
 
-    assert config.head_dim == 2
+    assert config.head_dim is None
+    assert config.build(embedding_dimension=16, context_length=4).head_dim == 4
     assert attention.head_dim == 2
     assert attention(torch.randn(2, 4, 10)).shape == (2, 4, 10)
 
 
 def test_explicit_head_dimension_sizes_fused_and_output_projections():
-    attention = GroupedQueryAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            head_dim=3,
-            attention_type=GroupedQueryAttention,
-            kv_heads=2,
-        )
-    )
+    attention = AttentionConfig(
+        type=GroupedQueryAttention, num_heads=4, head_dim=3, kv_heads=2
+    ).build(embedding_dimension=8, context_length=4)
     inputs = torch.randn(2, 4, 8)
 
     query, key, value = attention.get_qkv(inputs)
@@ -193,27 +164,18 @@ def test_attention_builds_independent_per_head_qk_norms(
     attention_type,
     kv_heads,
 ):
-    attention = attention_type(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=attention_type,
-            kv_heads=kv_heads,
-            qk_norm=NormalizerConfig.build_config(
-                {
-                    "type": "RMSNorm",
-                    "eps": 1e-5,
-                }
-            ),
-        )
-    )
+    attention = AttentionConfig(
+        type=attention_type,
+        num_heads=4,
+        kv_heads=kv_heads,
+        qk_norm=NormalizerConfig(type="RMSNorm", normalized_shape=2, eps=1e-5),
+    ).build(embedding_dimension=8, context_length=4)
 
     output = attention(torch.randn(2, 4, 8))
     output.square().mean().backward()
 
-    assert isinstance(attention.q_norm, RMSNorm)
-    assert isinstance(attention.k_norm, RMSNorm)
+    assert type(attention.q_norm) is nn.RMSNorm
+    assert type(attention.k_norm) is nn.RMSNorm
     assert attention.q_norm is not attention.k_norm
     assert attention.q_norm.weight.shape == (attention.head_dim,)
     assert attention.k_norm.weight.shape == (attention.head_dim,)
@@ -224,17 +186,12 @@ def test_attention_builds_independent_per_head_qk_norms(
 
 def test_qk_norm_runs_before_positional_embeddings_and_kv_repetition():
     positional_embedding = RecordingPositionalEmbedding()
-    attention = GroupedQueryAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=GroupedQueryAttention,
-            kv_heads=2,
-            qk_norm=NormalizerConfig.build_config({"type": "RMSNorm"}),
-        ),
-        qk_positional_embedding=positional_embedding,
-    )
+    attention = AttentionConfig(
+        type=GroupedQueryAttention,
+        num_heads=4,
+        kv_heads=2,
+        qk_norm=NormalizerConfig(type="RMSNorm", normalized_shape=2),
+    ).build(8, 4, qk_positional_embedding=positional_embedding)
     inputs = torch.randn(2, 4, 8)
     with torch.no_grad():
         query, key, value = attention.get_qkv(inputs)
@@ -253,13 +210,8 @@ def test_qk_norm_runs_before_positional_embeddings_and_kv_repetition():
 
 
 def test_qk_norm_adds_no_modules_or_parameters_when_disabled():
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=CausalMultiHeadAttention,
-        )
+    attention = AttentionConfig(type=CausalMultiHeadAttention, num_heads=4).build(
+        embedding_dimension=8, context_length=4
     )
 
     assert not attention.has_qk_norm
@@ -272,16 +224,11 @@ def test_qk_norm_adds_no_modules_or_parameters_when_disabled():
 
 def test_qk_norm_preserves_training_dtype_during_autocast():
     positional_embedding = RecordingPositionalEmbedding()
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=4,
-            attention_type=CausalMultiHeadAttention,
-            qk_norm=NormalizerConfig.build_config({"type": "RMSNorm"}),
-        ),
-        qk_positional_embedding=positional_embedding,
-    )
+    attention = AttentionConfig(
+        type=CausalMultiHeadAttention,
+        num_heads=4,
+        qk_norm=NormalizerConfig(type="RMSNorm", normalized_shape=2),
+    ).build(8, 4, qk_positional_embedding=positional_embedding)
 
     with torch.autocast("cpu", dtype=torch.bfloat16):
         output = attention(
@@ -299,13 +246,8 @@ def test_qk_norm_preserves_training_dtype_during_autocast():
 
 @pytest.mark.parametrize("mask_shape", [(2, 3), (2, 5), (1, 4), (4,)])
 def test_attention_requires_mask_to_match_input_shape(mask_shape):
-    attention = CausalMultiHeadAttention(
-        AttentionConfig(
-            context_length=4,
-            embedding_dimension=8,
-            num_heads=2,
-            attention_type=CausalMultiHeadAttention,
-        )
+    attention = AttentionConfig(type=CausalMultiHeadAttention, num_heads=2).build(
+        embedding_dimension=8, context_length=4
     )
     with pytest.raises(ValueError, match="must match the input sequence shape"):
         attention(torch.randn(2, 4, 8), attention_mask=torch.ones(mask_shape))

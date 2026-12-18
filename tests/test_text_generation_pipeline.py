@@ -15,43 +15,40 @@ from lm_builder.attention import (
 from lm_builder.ffn import FeedForward, FeedForwardConfig
 from lm_builder.positional_embeddings import (
     AbsolutePE,
+    InputPositionalEmbeddingConfig,
     LearnablePE,
-    PositionalEmbeddingConfig,
     RotaryPE,
+    RotaryPEConfig,
 )
-from lm_builder.transformer import StageConfig, Transformer, TransformerConfig
+from lm_builder.transformer import (
+    BlockConfig,
+    StageConfig,
+    Transformer,
+    TransformerConfig,
+)
 
 
 def build_config(context_length=4, position_type=None):
+    block = BlockConfig(
+        attention=AttentionConfig(
+            num_heads=2,
+            type=CausalMultiHeadAttention,
+            qk_positional_embedding=(
+                RotaryPEConfig() if position_type is RotaryPE else None
+            ),
+        ),
+        ffn=FeedForwardConfig(intermediate_dimension=16, type=FeedForward),
+    )
     return TransformerConfig(
         embedding_dimension=8,
         context_length=context_length,
-        stages=[
-            StageConfig(
-                attention_config=[
-                    AttentionConfig(
-                        context_length=context_length,
-                        embedding_dimension=8,
-                        num_heads=2,
-                        attention_type=CausalMultiHeadAttention,
-                        qk_positional_embedding=(
-                            PositionalEmbeddingConfig(
-                                positional_embedding_type=RotaryPE
-                            )
-                            if position_type is RotaryPE
-                            else None
-                        ),
-                    )
-                ],
-                ffn_config=FeedForwardConfig(
-                    embedding_dimension=8,
-                    intermediate_dimension=16,
-                    ffn_type=FeedForward,
-                ),
-            )
-        ],
+        stages=[StageConfig(blocks=[block])],
         vocab_size=10,
-        positional_embedding=None if position_type is RotaryPE else position_type,
+        positional_embedding=(
+            None
+            if position_type is None or position_type is RotaryPE
+            else InputPositionalEmbeddingConfig(type=position_type)
+        ),
     )
 
 

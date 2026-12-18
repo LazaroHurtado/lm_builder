@@ -1,23 +1,26 @@
-from dataclasses import replace
+from __future__ import annotations
+
 import math
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ..utils import is_positive_integer
-from .config import FeedForwardConfig
 from .feed_forward import FeedForward
+
+if TYPE_CHECKING:
+    from .config import FeedForwardConfig
 
 
 class GroupedExperts(nn.Module):
-    def __init__(self, config: FeedForwardConfig):
+    def __init__(self, config: FeedForwardConfig, embedding_dimension: int):
         super().__init__()
         self.num_experts = config.num_experts
         self.top_k = config.top_k
-        self.embedding_dim = config.embedding_dimension
+        self.embedding_dim = embedding_dimension
         self.intermediate_dim = config.intermediate_dimension
-        self.activation_fn = config.activation_fn()
+        self.activation_fn = config.activation_fn.build()
         has_parameters = next(self.activation_fn.parameters(), None) is not None
         has_buffers = next(self.activation_fn.buffers(), None) is not None
         if has_parameters or has_buffers:
@@ -129,28 +132,10 @@ class GroupedExperts(nn.Module):
 
 class MixtureOfExperts(nn.Module):
 
-    def __init__(self, config: FeedForwardConfig):
+    def __init__(self, config: FeedForwardConfig, embedding_dimension: int):
         super().__init__()
-        if not is_positive_integer(config.num_experts):
-            raise ValueError(
-                "num_experts must be a positive integer for MixtureOfExperts."
-            )
-        if not is_positive_integer(config.top_k) or config.top_k > config.num_experts:
-            raise ValueError(
-                "top_k must be an integer between 1 and num_experts "
-                "for MixtureOfExperts."
-            )
-        if (
-            not isinstance(config.num_shared_experts, int)
-            or isinstance(config.num_shared_experts, bool)
-            or config.num_shared_experts < 0
-        ):
-            raise ValueError(
-                "num_shared_experts must be a non-negative integer "
-                "for MixtureOfExperts."
-            )
 
-        self.embedding_dim = config.embedding_dimension
+        self.embedding_dim = embedding_dimension
         self.intermediate_dim = config.intermediate_dimension
 
         self.num_experts = config.num_experts
@@ -158,17 +143,17 @@ class MixtureOfExperts(nn.Module):
         self.num_shared_experts = config.num_shared_experts
 
         self.router = nn.Linear(self.embedding_dim, self.num_experts, bias=False)
-        self.experts = GroupedExperts(config)
+        self.experts = GroupedExperts(config, embedding_dimension)
 
         self.shared_expert = None
         if self.num_shared_experts:
-            shared_expert_config = replace(
-                config,
-                intermediate_dimension=(
-                    self.intermediate_dim * self.num_shared_experts
-                ),
+            shared_expert_config = config.model_copy(
+                update={
+                    "intermediate_dimension": self.intermediate_dim
+                    * self.num_shared_experts
+                }
             )
-            self.shared_expert = FeedForward(shared_expert_config)
+            self.shared_expert = FeedForward(shared_expert_config, embedding_dimension)
 
     def _get_routing_loss(
         self,

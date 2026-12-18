@@ -3,9 +3,9 @@ import torch
 from torch.nn import functional as F
 
 from lm_builder.residuals import AttentionResidual, ResidualConfig
-from lm_builder.transformer import Transformer, TransformerConfig
+from lm_builder.transformer import Transformer, TransformerSpec
 
-ATTENTION = {"num_heads": 2, "pattern": [{"type": "CausalMultiHeadAttention"}]}
+ATTENTION = {"type": "CausalMultiHeadAttention", "num_heads": 2}
 FFN = {"type": "FeedForward", "intermediate_dimension": 16}
 ATTENTION_RESIDUAL = {"type": "AttentionResidual", "group_size": 3}
 
@@ -18,13 +18,13 @@ def paper_block_attn_res(blocks, partial_block, query):
     return torch.einsum("n b t, n b t d -> b t d", logits.softmax(0), values)
 
 
-def build_config(residual=None, attention_config=None, **core_overrides):
+def build_config(residual=None, attention=None, **core_overrides):
     stage = {
         "num_layers": 1,
-        "attention_config": attention_config or ATTENTION,
-        "ffn_config": FFN,
+        "attention": attention or ATTENTION,
+        "ffn": FFN,
     }
-    return TransformerConfig.build_config(
+    return TransformerSpec.model_validate(
         {
             "context_length": 4,
             "embedding_dimension": 8,
@@ -36,7 +36,7 @@ def build_config(residual=None, attention_config=None, **core_overrides):
                 stage,
             ],
         }
-    )
+    ).resolve()
 
 
 def build_model(**config_overrides):
@@ -54,7 +54,7 @@ def test_read_matches_paper_pseudocode():
     embedding, first, second, third = torch.randn(4, 2, 3, 8)
     query = torch.randn(8)
 
-    residual = AttentionResidual(embedding, ResidualConfig(AttentionResidual, 2))
+    residual = ResidualConfig(type=AttentionResidual, group_size=2).build(embedding)
     for out in (first, second, third):
         residual.add(out)
 
@@ -66,7 +66,7 @@ def test_read_matches_paper_pseudocode():
 
 def test_groups_close_at_group_size_and_at_pass_end():
     embedding, *outs = torch.randn(6, 1, 1, 4)
-    residual = AttentionResidual(embedding, ResidualConfig(AttentionResidual, 2))
+    residual = ResidualConfig(type=AttentionResidual, group_size=2).build(embedding)
 
     for out in outs[:3]:
         residual.add(out)
@@ -105,7 +105,7 @@ def test_attention_residual_model_matches_manual_unroll():
 
 def test_attention_residual_compiles_as_one_full_graph():
     model = build_model(
-        attention_config={**ATTENTION, "qk_positional_embedding": {"type": "RotaryPE"}}
+        attention={**ATTENTION, "qk_positional_embedding": {"type": "RotaryPE"}}
     )
     input_ids = torch.tensor([[1, 2, 3, 4], [5, 6, 7, 8]])
     targets = torch.tensor([[2, 3, 4, 5], [6, 7, 8, 9]])
@@ -138,7 +138,7 @@ def test_attention_residual_compiles_as_one_full_graph():
         ({"norm_between_loops": True}, "require the additive residual"),
         (
             {"residual": {"type": "AttentionResidual", "group_size": 0}},
-            "group_size must be a positive integer",
+            r"residual\.group_size",
         ),
         ({"residual": {"group_size": 2}}, "no effect with AdditiveResidual"),
     ],
