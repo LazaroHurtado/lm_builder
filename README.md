@@ -68,7 +68,7 @@ config = TransformerConfig.from_yml("tiny.yml")
 model = Transformer(config)
 optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
 
-tokens = torch.randint(config.vocab_size, (2, 17))
+tokens = torch.randint(config.output_vocab_size, (2, 17))
 inputs, targets = tokens[:, :-1], tokens[:, 1:]
 logits, cross_entropy, routing_loss = model(inputs, targets=targets)
 

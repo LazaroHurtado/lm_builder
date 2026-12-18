@@ -91,7 +91,7 @@ class Transformer(nn.Module):
         self.norm = build_required_norm(config.norm, self.embedding_dim)
 
         self.lm_head = nn.Linear(
-            self.embedding_dim, config.vocab_size, bias=config.lm_head_bias
+            self.embedding_dim, config.output_vocab_size, bias=config.lm_head_bias
         )
 
         self.config = config

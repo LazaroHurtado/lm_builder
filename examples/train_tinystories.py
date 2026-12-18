@@ -227,9 +227,9 @@ def main() -> None:
 
     tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_NAME)
     config = TransformerConfig.from_yml(MODEL_CONFIG_PATH)
-    if config.vocab_size != len(tokenizer):
+    if config.output_vocab_size != len(tokenizer):
         raise ValueError(
-            f"{MODEL_CONFIG_PATH} has vocab_size={config.vocab_size}, "
+            f"{MODEL_CONFIG_PATH} predicts {config.output_vocab_size} tokens, "
             f"but {TOKENIZER_NAME} has {len(tokenizer)} tokens."
         )
 

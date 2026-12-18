@@ -59,14 +59,14 @@ def build_stages(num_layers=1, attention=None):
     return [stage.resolve()]
 
 
-def build_transformer(tie_word_embeddings=False):
+def build_transformer(**settings):
     return Transformer(
         TransformerConfig(
             embedding_dimension=8,
             context_length=4,
             stages=build_stages(),
             vocab_size=10,
-            tie_word_embeddings=tie_word_embeddings,
+            **settings,
         )
     )
 
@@ -312,6 +312,28 @@ def test_transformer_builds_self_contained_branch_configs():
     assert model.norm.eps == 3e-5
     assert config.tie_word_embeddings
     assert model.lm_head.weight is model.wte.weight
+
+
+def test_unpadded_vocab_size_limits_predictions_but_not_embedding_lookup():
+    model = build_transformer(unpadded_vocab_size=7, lm_head_bias=True)
+    input_ids = torch.tensor([[9, 1, 6]])
+    targets = torch.tensor([[1, 6, -1]])
+
+    logits, loss, _ = model(input_ids, targets)
+    last_logits, _, _ = model(input_ids, last_token_only=True)
+
+    assert model.lm_head.weight.shape == (7, 8)
+    assert logits.shape == (1, 3, 7)
+    torch.testing.assert_close(last_logits, logits[:, -1:])
+    torch.testing.assert_close(loss, F.cross_entropy(logits[0, :2], targets[0, :2]))
+    loss.backward()
+    assert model.wte.weight.grad[9].abs().sum() > 0
+
+
+@pytest.mark.parametrize(("size", "tied"), [(0, False), (11, False), (7, True)])
+def test_rejects_invalid_unpadded_vocab_size(size, tied):
+    with pytest.raises(ValueError, match="unpadded_vocab_size"):
+        build_transformer(unpadded_vocab_size=size, tie_word_embeddings=tied)
 
 
 def test_tied_word_embeddings_share_parameters_gradients_and_state():

@@ -40,6 +40,7 @@ class _TransformerSettings(ConfigModel):
     embedding_dimension: PositiveInt
     context_length: PositiveInt
     vocab_size: PositiveInt
+    unpadded_vocab_size: PositiveInt | None = None
     norm: NormalizerConfig | None = None
     residual: ResidualConfig | None = None
     token_embedding: TokenEmbeddingConfig = TokenEmbeddingConfig()
@@ -48,6 +49,20 @@ class _TransformerSettings(ConfigModel):
     embedding_dropout: DropoutRate = 0.0
     tie_word_embeddings: bool = False
     final_logit_softcapping: PositiveFloat | None = None
+
+    @property
+    def output_vocab_size(self) -> int:
+        return self.unpadded_vocab_size or self.vocab_size
+
+    @model_validator(mode="after")
+    def validate_vocab_size(self) -> Self:
+        if self.output_vocab_size > self.vocab_size:
+            raise ValueError("unpadded_vocab_size cannot exceed vocab_size.")
+        if self.tie_word_embeddings and self.output_vocab_size != self.vocab_size:
+            raise ValueError(
+                "tie_word_embeddings requires unpadded_vocab_size to equal vocab_size."
+            )
+        return self
 
 
 class TransformerConfig(_TransformerSettings):
