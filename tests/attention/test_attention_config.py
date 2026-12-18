@@ -319,20 +319,16 @@ def test_outer_attention_options_are_shared_defaults():
     assert configs[0].window_size == 2
 
 
-def test_unknown_attention_options_are_ignored():
-    configs = build_attention_configs(
-        unknown_shared_option=True,
-        pattern=[
-            {
-                "type": "GroupedQueryAttention",
-                "kv_heads": 2,
-                "unknown_layer_option": True,
-            }
-        ],
-    )
-
-    assert not hasattr(configs[0], "unknown_shared_option")
-    assert not hasattr(configs[0], "unknown_layer_option")
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"unknown_shared_option": True},
+        {"pattern": [{"type": "GroupedQueryAttention", "unknown_layer_option": True}]},
+    ],
+)
+def test_unknown_attention_options_are_rejected(overrides):
+    with pytest.raises(TypeError, match="unknown_"):
+        build_attention_configs(**overrides)
 
 
 def test_noncausal_attention_rejects_window_size():
@@ -384,16 +380,9 @@ def test_noncausal_attention_cannot_opt_into_window_size():
         config.attention_type(config)
 
 
-def test_attention_type_retains_torch_nn_fallback():
-    configs = build_attention_configs(
-        pattern=[
-            {
-                "type": "Identity",
-            }
-        ]
-    )
-
-    assert configs[0].attention_type is nn.Identity
+def test_attention_type_does_not_resolve_from_torch_nn():
+    with pytest.raises(ValueError, match="Unknown type 'Identity'"):
+        build_attention_configs(pattern=[{"type": "Identity"}])
 
 
 def test_qk_positional_embedding_config_is_inherited_and_cloned_per_layer():

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from typing import List, Optional, Type
 
 from torch import nn
 
 from ..normalizers import NormalizerConfig
 from ..positional_embeddings import PositionalEmbeddingConfig
-from ..utils import is_positive_integer, module_has_attr
+from ..utils import is_positive_integer, resolve_class
 
 
 def _resolve_ratio(pattern, ratio):
@@ -125,14 +125,9 @@ class AttentionConfig:
         # initializing this config module.
         from lm_builder import attention  # pylint: disable=import-outside-toplevel
 
-        config = module_has_attr(
-            config,
-            "type",
-            primary_module=attention,
-            fallback_module=nn,
-        )
+        config = resolve_class(config, "type", primary_module=attention)
         if "type" in config:
-            config["attention_type"] = config["type"]
+            config["attention_type"] = config.pop("type")
 
         config["norm"] = NormalizerConfig.build_config(config.get("norm"))
         if config.get("post_norm") is not None:
@@ -143,9 +138,6 @@ class AttentionConfig:
             config["qk_positional_embedding"] = PositionalEmbeddingConfig.build_config(
                 config["qk_positional_embedding"]
             )
-
-        valid_fields = {config_field.name for config_field in fields(AttentionConfig)}
-        config = {key: value for key, value in config.items() if key in valid_fields}
 
         return AttentionConfig(**config)
 

@@ -59,23 +59,8 @@ def test_build_config_requires_type():
         PositionalEmbeddingConfig.build_config({"base": 1_000_000.0})
 
 
-def test_type_resolution_retains_torch_nn_fallback(monkeypatch):
-    class TwoPhaseIdentity(nn.Identity):
-        def prepare(self, *_args):
-            return None
-
-        @staticmethod
-        def apply_qk(query, key, _position_data):
-            return query, key
-
-    monkeypatch.setattr(nn, "TwoPhaseIdentity", TwoPhaseIdentity, raising=False)
-    config = PositionalEmbeddingConfig.build_config({"type": "TwoPhaseIdentity"})
-
-    assert isinstance(config.build(4, 8), TwoPhaseIdentity)
-
-
 def test_build_does_not_require_attention_specific_interface():
-    config = PositionalEmbeddingConfig.build_config({"type": "Identity"})
+    config = PositionalEmbeddingConfig(positional_embedding_type=nn.Identity)
 
     assert isinstance(config.build(4, 8), nn.Identity)
 

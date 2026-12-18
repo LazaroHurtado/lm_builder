@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Type
 
-from ..utils import is_positive_integer, module_has_attr
+from ..utils import is_positive_integer, resolve_class
 from .additive import AdditiveResidual
 
 
@@ -33,7 +33,7 @@ class ResidualConfig:
         # initializing this config module.
         from lm_builder import residuals  # pylint: disable=import-outside-toplevel
 
-        config = module_has_attr(config, "type", primary_module=residuals)
+        config = resolve_class(config, "type", primary_module=residuals)
         if "type" in config:
             config["residual_type"] = config.pop("type")
         return ResidualConfig(**config)

@@ -5,7 +5,7 @@ from typing import Dict, Type
 
 from torch import nn
 
-from ..utils import module_has_attr
+from ..utils import resolve_class
 
 
 @dataclass
@@ -34,7 +34,7 @@ class NormalizerConfig:
         # initializing this config module.
         from lm_builder import normalizers  # pylint: disable=import-outside-toplevel
 
-        config = module_has_attr(
+        config = resolve_class(
             config,
             "type",
             primary_module=normalizers,

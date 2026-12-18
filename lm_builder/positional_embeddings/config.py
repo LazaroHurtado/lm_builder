@@ -3,9 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Dict, Optional, Type
 
-from torch import nn
-
-from ..utils import module_has_attr
+from ..utils import resolve_class
 
 
 @dataclass
@@ -45,12 +43,7 @@ class PositionalEmbeddingConfig:
             positional_embeddings,
         )
 
-        config = module_has_attr(
-            config,
-            "type",
-            primary_module=positional_embeddings,
-            fallback_module=nn,
-        )
+        config = resolve_class(config, "type", primary_module=positional_embeddings)
         if "type" not in config:
             raise ValueError("qk_positional_embedding.type is required.")
 

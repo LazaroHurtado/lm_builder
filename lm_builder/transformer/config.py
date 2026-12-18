@@ -10,7 +10,7 @@ from lm_builder.utils import (
     is_positive_integer,
     is_positive_number,
     load_yml,
-    module_has_attr,
+    resolve_class,
 )
 
 from .stage import StageConfig
@@ -85,10 +85,8 @@ class TransformerConfig:
     def build_config(config: dict) -> TransformerConfig:
         config = dict(config)
 
-        config = module_has_attr(
-            config, "positional_embedding", positional_embeddings, nn
-        )
-        config = module_has_attr(config, "token_embedding", nn)
+        config = resolve_class(config, "positional_embedding", positional_embeddings)
+        config = resolve_class(config, "token_embedding", nn)
 
         config["stages"] = StageConfig.build_configs(
             config.get("stages"),

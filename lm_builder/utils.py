@@ -42,7 +42,7 @@ def select_positional_embedding(weight, x, position_ids=None):
     return weight[position_ids, :embedding_dim]
 
 
-def module_has_attr(config, key, primary_module, fallback_module=None):
+def resolve_class(config, key, primary_module, fallback_module=None):
     config = dict(config)
     if key in config and isinstance(config[key], str):
         if hasattr(primary_module, config[key]):
@@ -50,7 +50,7 @@ def module_has_attr(config, key, primary_module, fallback_module=None):
         elif (fallback_module is not None) and hasattr(fallback_module, config[key]):
             config[key] = getattr(fallback_module, config[key])
         else:
-            raise AttributeError(f"Attribute not found {config[key]}")
+            raise ValueError(f"Unknown {key} {config[key]!r}.")
     return config
 
 

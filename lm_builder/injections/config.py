@@ -5,7 +5,7 @@ from typing import Dict, Type
 
 from torch import nn
 
-from ..utils import module_has_attr
+from ..utils import resolve_class
 
 
 @dataclass
@@ -25,7 +25,7 @@ class InjectionConfig:
         # initializing this config module.
         from lm_builder import injections  # pylint: disable=import-outside-toplevel
 
-        config = module_has_attr(config, "type", primary_module=injections)
+        config = resolve_class(config, "type", primary_module=injections)
         if "type" not in config:
             raise ValueError("injection.type is required.")
 

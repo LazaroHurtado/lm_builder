@@ -6,7 +6,7 @@ from typing import Optional, Type
 from torch import nn
 
 from ..normalizers import NormalizerConfig
-from ..utils import module_has_attr
+from ..utils import resolve_class
 
 
 @dataclass
@@ -41,13 +41,8 @@ class FeedForwardConfig:
         # initializing this config module.
         from lm_builder import ffn  # pylint: disable=import-outside-toplevel
 
-        config = module_has_attr(
-            config,
-            "type",
-            primary_module=ffn,
-            fallback_module=nn,
-        )
-        config = module_has_attr(config, "activation_fn", nn)
+        config = resolve_class(config, "type", primary_module=ffn)
+        config = resolve_class(config, "activation_fn", nn)
         if "type" not in config:
             raise ValueError("ffn_config.type is required.")
         config["ffn_type"] = config.pop("type")
