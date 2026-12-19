@@ -31,6 +31,7 @@ class TokenEmbeddingConfig(ConfigModel):
         BeforeValidator(TOKEN_EMBEDDINGS.resolve),
         PlainSerializer(TOKEN_EMBEDDINGS.name),
     ] = nn.Embedding
+    norm: NormalizerConfig | None = None
 
     def build(self, vocab_size: int, embedding_dimension: int) -> nn.Module:
         return self.type(vocab_size, embedding_dimension)

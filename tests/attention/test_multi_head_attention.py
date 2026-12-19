@@ -209,6 +209,28 @@ def test_qk_norm_runs_before_positional_embeddings_and_kv_repetition():
     torch.testing.assert_close(positional_embedding.key, expected_key)
 
 
+def test_weightless_v_norm_normalizes_each_value_head_before_attention():
+    attention = AttentionConfig(
+        type=GroupedQueryAttention,
+        num_heads=4,
+        kv_heads=2,
+        head_dim=3,
+        v_norm=NormalizerConfig(
+            type="RMSNorm", normalized_shape=3, eps=1e-6, elementwise_affine=False
+        ),
+    ).build(8, 4)
+    inputs = torch.randn(2, 4, 8)
+    query, key, value = attention.get_heads(*attention.get_qkv(inputs))
+    expected = F.scaled_dot_product_attention(
+        query, key, F.rms_norm(value, (3,), eps=1e-6), is_causal=True, enable_gqa=True
+    )
+
+    assert attention.v_norm.weight is None
+    torch.testing.assert_close(
+        attention(inputs), attention.out_proj(expected.transpose(1, 2).flatten(2))
+    )
+
+
 def test_qk_norm_adds_no_modules_or_parameters_when_disabled():
     attention = AttentionConfig(type=CausalMultiHeadAttention, num_heads=4).build(
         embedding_dimension=8, context_length=4

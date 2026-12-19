@@ -13,7 +13,8 @@ architecture in YAML or typed Python, or start from a [model recipe](#example-mo
   loops, and a choice of additive or [attention residuals](lm_builder/residuals/attention.py).
   Additive loops also support learned input injection.
 - **Positions and normalization:** learned or sinusoidal embeddings, rotary
-  embeddings (RoPE) with YaRN scaling, pre/post norms, and per-head Q/K norms.
+  embeddings (RoPE) with YaRN scaling, token embedding norms, pre/post norms,
+  and per-head Q/K and V norms.
 - **Generation:** [TextGenerationPipeline](lm_builder/text_generation_pipeline.py)
   supports batched prompts, chat templates, streaming, and top-k/top-p sampling.
 
@@ -88,6 +89,11 @@ To edit before building, use `spec = TransformerSpec.from_yml("tiny.yml")`
 from `lm_builder.transformer`, change `spec.stages`, then call `spec.resolve()`.
 Activations and normalizers are discovered from PyTorch. Explicit `LayerNorm`
 and `RMSNorm` configs require `normalized_shape`.
+
+`token_embedding.norm` runs after token lookup, before positions and dropout.
+Each attention entry can set `v_norm` independently of `qk_norm`. For weightless
+value normalization, use `RMSNorm` with `normalized_shape` equal to the head
+dimension and `elementwise_affine: false`. Both options are off by default.
 
 ## Example models
 

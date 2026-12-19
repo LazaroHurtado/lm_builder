@@ -34,6 +34,7 @@ class AttentionConfig(ConfigModel):
     norm: NormalizerConfig | None = None
     post_norm: NormalizerConfig | None = None
     qk_norm: NormalizerConfig | None = None
+    v_norm: NormalizerConfig | None = None
     qk_positional_embedding: QKPositionalEmbedding | None = None
 
     @model_validator(mode="after")

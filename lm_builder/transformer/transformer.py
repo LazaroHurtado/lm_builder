@@ -78,6 +78,11 @@ class Transformer(nn.Module):
             self.injections[str(stage_index)] = stage_injection
 
         self.wte = config.token_embedding.build(config.vocab_size, self.embedding_dim)
+        self.embedding_norm = (
+            config.token_embedding.norm.build()
+            if config.token_embedding.norm is not None
+            else None
+        )
         self.wpe = (
             config.positional_embedding.build(self.context_length, self.embedding_dim)
             if config.positional_embedding is not None
@@ -201,6 +206,8 @@ class Transformer(nn.Module):
 
         # Token embedding layer
         x = self.wte(x)  # (B, T, C)
+        if self.embedding_norm is not None:
+            x = self.embedding_norm(x)
         if self.wpe is not None:
             x = self.wpe(x, position_ids=position_ids)
         x = self.embedding_dropout(x)  # (B, T, C)

@@ -47,6 +47,7 @@ class MultiHeadAttention(nn.Module):
         if self.has_qk_norm:
             self.q_norm = config.qk_norm.build()
             self.k_norm = config.qk_norm.build()
+        self.v_norm = config.v_norm.build() if config.v_norm is not None else None
 
         self.attn_dropout = nn.Dropout(config.attn_dropout)
         self.resid_dropout = nn.Dropout(config.resid_dropout)
@@ -166,6 +167,8 @@ class MultiHeadAttention(nn.Module):
         if self.has_qk_norm:
             q = self.q_norm(q).to(dtype=q.dtype)
             k = self.k_norm(k).to(dtype=k.dtype)
+        if self.v_norm is not None:
+            v = self.v_norm(v).to(dtype=v.dtype)
 
         if self.qk_positional_embedding is not None:
             q, k = self.qk_positional_embedding.apply_qk(q, k, qk_position_data)

@@ -314,6 +314,27 @@ def test_transformer_builds_self_contained_branch_configs():
     assert model.lm_head.weight is model.wte.weight
 
 
+def test_token_embedding_norm_precedes_positions_and_preserves_weight_tying():
+    model = build_transformer(
+        token_embedding={
+            "norm": {"type": "RMSNorm", "normalized_shape": 8, "eps": 1e-6}
+        },
+        positional_embedding={"type": "AbsolutePE"},
+        tie_word_embeddings=True,
+    )
+    input_ids = torch.tensor([[1, 2, 3]])
+    logits, loss, _ = model(input_ids, targets=torch.tensor([[2, 3, 4]]))
+
+    tokens = F.rms_norm(model.wte(input_ids), (8,), eps=1e-6)
+    residual = AdditiveResidual(model.wpe(tokens), model.config.residual)
+    model.blocks[0](residual)
+    torch.testing.assert_close(logits, model.lm_head(model.norm(residual.state)))
+
+    loss.backward()
+    assert model.embedding_norm.weight.grad.abs().sum() > 0
+    assert model.lm_head.weight is model.wte.weight
+
+
 def test_unpadded_vocab_size_limits_predictions_but_not_embedding_lookup():
     model = build_transformer(unpadded_vocab_size=7, lm_head_bias=True)
     input_ids = torch.tensor([[9, 1, 6]])
